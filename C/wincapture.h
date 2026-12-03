@@ -179,6 +179,11 @@ typedef struct {
     X(S_MOD_CTRL, L"Ctrl+", L"Ctrl+", L"Ctrl+", L"Strg+") \
     X(S_MOD_ALT, L"Alt+", L"Alt+", L"Alt+", L"Alt+") \
     X(S_MOD_SHIFT, L"Shift+", L"Maj+", L"Mayús+", L"Umschalt+") \
+    X(S_MOUSE_L, L"Left Click", L"Clic gauche", L"Clic izq.", L"Linksklick") \
+    X(S_MOUSE_R, L"Right Click", L"Clic droit", L"Clic der.", L"Rechtsklick") \
+    X(S_MOUSE_M, L"Middle Click", L"Clic milieu", L"Clic central", L"Mittelklick") \
+    X(S_MOUSE_X1, L"Mouse X1", L"Souris X1", L"Ratón X1", L"Maus X1") \
+    X(S_MOUSE_X2, L"Mouse X2", L"Souris X2", L"Ratón X2", L"Maus X2") \
     X(S_HK_T, L"Shortcut unavailable", L"Raccourci indisponible", L"Atajo no disponible", L"Tastenkürzel nicht verfügbar") \
     X(S_HK_IMG, L"The “image” shortcut is already used by another application.", L"Le raccourci « image » est déjà utilisé par une autre application.", L"El atajo de «imagen» ya está en uso por otra aplicación.", L"Das Tastenkürzel „Bild“ wird bereits von einer anderen Anwendung verwendet.") \
     X(S_HK_VID, L"The “video” shortcut is already used by another application.", L"Le raccourci « vidéo » est déjà utilisé par une autre application.", L"El atajo de «vídeo» ya está en uso por otra aplicación.", L"Das Tastenkürzel „Video“ wird bereits von einer anderen Anwendung verwendet.") \
@@ -441,6 +446,7 @@ void apply_exclude_capture(void);
 void create_aux_windows(void);
 void hotkeys_register(void);
 void hotkeys_unregister(void);
+BOOL hk_is_mouse(int hk);
 void hk_text(int hk, WCHAR *out, int n);
 void dpi_refresh(HWND src, int newDpi, const RECT *suggested);
 LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l);

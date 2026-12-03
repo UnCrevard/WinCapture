@@ -279,6 +279,28 @@ void balloon(const WCHAR *title, const WCHAR *msg)
 /* ------------------------------------------------------------------ */
 /* Raccourcis & menu tailles                                           */
 /* ------------------------------------------------------------------ */
+static HHOOK g_hkMouseHook;
+static BYTE g_eatMouseUp[8];
+
+BOOL hk_is_mouse(int hk)
+{
+    BYTE vk = LOBYTE((WORD)hk);
+    return vk == VK_LBUTTON || vk == VK_RBUTTON || vk == VK_MBUTTON ||
+           vk == VK_XBUTTON1 || vk == VK_XBUTTON2;
+}
+
+static const WCHAR *hk_mouse_name(BYTE vk)
+{
+    switch (vk) {
+    case VK_LBUTTON:  return T(S_MOUSE_L);
+    case VK_RBUTTON:  return T(S_MOUSE_R);
+    case VK_MBUTTON:  return T(S_MOUSE_M);
+    case VK_XBUTTON1: return T(S_MOUSE_X1);
+    case VK_XBUTTON2: return T(S_MOUSE_X2);
+    default:          return L"";
+    }
+}
+
 static UINT hk_mods(int hk)
 {
     BYTE f = HIBYTE((WORD)hk); UINT m = MOD_NOREPEAT;
@@ -290,15 +312,65 @@ static UINT hk_mods(int hk)
 
 void hk_text(int hk, WCHAR *out, int n)
 {
-    WCHAR k[32] = L""; BYTE f = HIBYTE((WORD)hk), vk = LOBYTE((WORD)hk);
+    WCHAR k[48] = L""; BYTE f = HIBYTE((WORD)hk), vk = LOBYTE((WORD)hk);
     LONG sc;
     out[0] = 0;
     if (!vk) return;
-    sc = (LONG)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) << 16;
-    if (f & HOTKEYF_EXT) sc |= 1L << 24;
-    GetKeyNameTextW(sc, k, ARRAYSIZE(k));
+    if (hk_is_mouse(hk)) {
+        wcsncpy_s(k, ARRAYSIZE(k), hk_mouse_name(vk), _TRUNCATE);
+    } else {
+        sc = (LONG)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC) << 16;
+        if (f & HOTKEYF_EXT) sc |= 1L << 24;
+        GetKeyNameTextW(sc, k, ARRAYSIZE(k));
+    }
     swprintf_s(out, n, L"%s%s%s%s", (f & HOTKEYF_CONTROL) ? T(S_MOD_CTRL) : L"",
                (f & HOTKEYF_ALT) ? T(S_MOD_ALT) : L"", (f & HOTKEYF_SHIFT) ? T(S_MOD_SHIFT) : L"", k);
+}
+
+static LRESULT CALLBACK HkMouseProc(int code, WPARAM w, LPARAM l)
+{
+    if (code == HC_ACTION && !g_picking) {
+        MSLLHOOKSTRUCT *ms = (MSLLHOOKSTRUCT *)l;
+        BYTE vk = 0; BOOL down = FALSE;
+        switch (w) {
+        case WM_LBUTTONDOWN: vk = VK_LBUTTON; down = TRUE;  break;
+        case WM_LBUTTONUP:   vk = VK_LBUTTON; down = FALSE; break;
+        case WM_RBUTTONDOWN: vk = VK_RBUTTON; down = TRUE;  break;
+        case WM_RBUTTONUP:   vk = VK_RBUTTON; down = FALSE; break;
+        case WM_MBUTTONDOWN: vk = VK_MBUTTON; down = TRUE;  break;
+        case WM_MBUTTONUP:   vk = VK_MBUTTON; down = FALSE; break;
+        case WM_XBUTTONDOWN: down = TRUE;  /* fall through */
+        case WM_XBUTTONUP:
+            if (HIWORD(ms->mouseData) == XBUTTON1) vk = VK_XBUTTON1;
+            else if (HIWORD(ms->mouseData) == XBUTTON2) vk = VK_XBUTTON2;
+            break;
+        }
+        if (vk) {
+            if (!down) {
+                if (vk < ARRAYSIZE(g_eatMouseUp) && g_eatMouseUp[vk]) {
+                    g_eatMouseUp[vk] = 0;
+                    return 1;
+                }
+            } else {
+                static const int ids[4] = { HK_SHOT, HK_REC, HK_FULL, HK_PAUSE };
+                const int hks[4] = { g_cfg.hkShot, g_cfg.hkRec, g_cfg.hkFull, g_cfg.hkPause };
+                BYTE mods = 0;
+                if (GetAsyncKeyState(VK_SHIFT)   & 0x8000) mods |= HOTKEYF_SHIFT;
+                if (GetAsyncKeyState(VK_CONTROL) & 0x8000) mods |= HOTKEYF_CONTROL;
+                if (GetAsyncKeyState(VK_MENU)    & 0x8000) mods |= HOTKEYF_ALT;
+                for (int i = 0; i < 4; i++) {
+                    int hk = hks[i];
+                    if (hk_is_mouse(hk) && LOBYTE((WORD)hk) == vk &&
+                        (HIBYTE((WORD)hk) & (HOTKEYF_SHIFT | HOTKEYF_CONTROL | HOTKEYF_ALT)) == mods) {
+                        if (vk < ARRAYSIZE(g_eatMouseUp)) g_eatMouseUp[vk] = 1;
+                        PostMessageW(g_main, WM_HOTKEY, (WPARAM)ids[i], 0);
+                        return 1;
+                    }
+                }
+            }
+        }
+    }
+    return CallNextHookEx(NULL, code, w, l);
 }
 
 void hotkeys_unregister(void)
@@ -307,23 +379,34 @@ void hotkeys_unregister(void)
     UnregisterHotKey(g_main, HK_REC);
     UnregisterHotKey(g_main, HK_FULL);
     UnregisterHotKey(g_main, HK_PAUSE);
+    if (g_hkMouseHook) {
+        UnhookWindowsHookEx(g_hkMouseHook);
+        g_hkMouseHook = NULL;
+    }
+    ZeroMemory(g_eatMouseUp, sizeof g_eatMouseUp);
 }
 
 void hotkeys_register(void)
 {
+    const struct { int id, hk, err; } list[4] = {
+        { HK_SHOT,  g_cfg.hkShot,  S_HK_IMG },
+        { HK_REC,   g_cfg.hkRec,   S_HK_VID },
+        { HK_FULL,  g_cfg.hkFull,  S_HK_FULL },
+        { HK_PAUSE, g_cfg.hkPause, S_HK_PAUSE },
+    };
+    BOOL needMouse = FALSE;
     hotkeys_unregister();
-    if (LOBYTE((WORD)g_cfg.hkShot) &&
-        !RegisterHotKey(g_main, HK_SHOT, hk_mods(g_cfg.hkShot), LOBYTE((WORD)g_cfg.hkShot)))
-        balloon(T(S_HK_T), T(S_HK_IMG));
-    if (LOBYTE((WORD)g_cfg.hkRec) &&
-        !RegisterHotKey(g_main, HK_REC, hk_mods(g_cfg.hkRec), LOBYTE((WORD)g_cfg.hkRec)))
-        balloon(T(S_HK_T), T(S_HK_VID));
-    if (LOBYTE((WORD)g_cfg.hkFull) &&
-        !RegisterHotKey(g_main, HK_FULL, hk_mods(g_cfg.hkFull), LOBYTE((WORD)g_cfg.hkFull)))
-        balloon(T(S_HK_T), T(S_HK_FULL));
-    if (LOBYTE((WORD)g_cfg.hkPause) &&
-        !RegisterHotKey(g_main, HK_PAUSE, hk_mods(g_cfg.hkPause), LOBYTE((WORD)g_cfg.hkPause)))
-        balloon(T(S_HK_T), T(S_HK_PAUSE));
+    for (int i = 0; i < 4; i++) {
+        int hk = list[i].hk;
+        if (hk_is_mouse(hk)) {
+            needMouse = TRUE;
+        } else if (LOBYTE((WORD)hk) &&
+                   !RegisterHotKey(g_main, list[i].id, hk_mods(hk), LOBYTE((WORD)hk))) {
+            balloon(T(S_HK_T), T(list[i].err));
+        }
+    }
+    if (needMouse)
+        g_hkMouseHook = SetWindowsHookExW(WH_MOUSE_LL, HkMouseProc, GetModuleHandleW(NULL), 0);
 }
 
 static HMENU size_menu(void)
@@ -491,8 +574,8 @@ static BOOL bar_shows(int id)
 static int bar_w(BOOL expanded, BOOL rec)
 {
     int n = 2 + (rec ? 1 : 0) + (expanded ? 5 : 0);
-    int w = 2 * S(10) + S(8) + n * S(28) + (n - 1) * S(3);
-    if (expanded) w += S(8) + S(8) + S(200);
+    int w = S(10) + n * S(28) + (n - 1) * S(3) + S(6);
+    if (expanded) w += S(3) + S(8) + S(6) + S(200);
     return w;
 }
 
@@ -513,7 +596,7 @@ void layout_bar(HWND h)
     }
     if (g_barExpanded) {
         g_textRc.left = x + S(6);
-        g_textRc.right = W - S(14);
+        g_textRc.right = W - S(6);
         g_textRc.top = 0;
         g_textRc.bottom = BAR_H;
     } else {
@@ -1099,8 +1182,7 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l)
     }
     case WM_PAINT: {
         PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
-        RECT c; HBRUSH grip;
-        GetClientRect(h, &c);
+        HBRUSH grip;
         if (g_textRc.right - g_textRc.left > S(20)) {
             RECT tr = g_textRc;
             SelectObject(dc, g_font);
@@ -1113,11 +1195,8 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l)
             int d = S(2), gap = S(2), cy = BAR_H / 2;
             for (int col = 0; col < 2; col++) {
                 int lx = S(3) + col * (d + gap);
-                int rx = c.right - S(3) - d - col * (d + gap);
                 for (int row = -1; row <= 1; row++) {
                     RECT dot = { lx, cy + row * S(4), lx + d, cy + row * S(4) + d };
-                    FillRect(dc, &dot, grip);
-                    dot.left = rx; dot.right = rx + d;
                     FillRect(dc, &dot, grip);
                 }
             }
