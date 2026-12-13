@@ -464,9 +464,7 @@ static void apply_vfr_rc(REC *s)
     if (!s->vfr || g_cfg.rcmode == 1) return;
     if (FAILED(IMFSinkWriter_GetServiceForStream(s->sw, s->vidx, &GUID_NULL, &MY_IID_ICodecAPI, &ca)) || !ca) return;
     vt = *(CAPIVTBL **)ca;
-    if (capi_u4(ca, &MY_CAPI_RATECONTROL, 3) && capi_u4(ca, &MY_CAPI_QUALITY, vfr_quality_level()))
-        balloon(T(S_VFRRC_T), T(S_VFRRC_M));
-    else
+    if (!capi_u4(ca, &MY_CAPI_RATECONTROL, 3) || !capi_u4(ca, &MY_CAPI_QUALITY, vfr_quality_level()))
         capi_u4(ca, &MY_CAPI_RATECONTROL, 2);
     vt->Release(ca);
 }
@@ -555,7 +553,7 @@ void rec_start(void)
         return;
     }
 
-    make_path(TRUE, g_cfg.container == 1 ? L"ts" : L"mp4", s->path);
+    make_path(TRUE, g_cfg.container == 1 ? L"mpg" : L"mp4", s->path);
 
     hr = sink_open(s, s->path, w, h, useGpu, useGpu ? (void *)s->gc.mgr : NULL);
     if (FAILED(hr) && useGpu) {
@@ -666,25 +664,11 @@ static void rec_teardown(REC *s)
     s->clean = TRUE;
 }
 
-static void rec_stats_balloon(REC *s)
-{
-    WCHAR msg[256];
-    UINT64 dur = now100_s(s) / 10000000ULL, sz = 0;
-    WIN32_FILE_ATTRIBUTE_DATA fa;
-    if (GetFileAttributesExW(s->path, GetFileExInfoStandard, &fa))
-        sz = ((ULONGLONG)fa.nFileSizeHigh << 32) | fa.nFileSizeLow;
-    swprintf_s(msg, ARRAYSIZE(msg), T(S_VSTAT_M), s->vframes, dur,
-               T(s->vfr ? S_VFR_ON : S_VFR_OFF), sz / 1048576);
-    balloon(T(S_VSTAT_T), msg);
-}
-
 static void rec_finish(REC *s)
 {
     rec_teardown(s);
-    if (s->clean) {
-        rec_stats_balloon(s);
+    if (s->clean)
         wcsncpy_s(g_lastFile, ARRAYSIZE(g_lastFile), s->path, _TRUNCATE);
-    }
     InterlockedExchange(&g_stopping, 0);
     if (g_stopDone) SetEvent(g_stopDone);
     PostMessageW(g_main, WM_RECREADY, 0, 0);
