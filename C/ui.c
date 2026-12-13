@@ -352,13 +352,13 @@ static LRESULT CALLBACK HkMouseProc(int code, WPARAM w, LPARAM l)
                     return 1;
                 }
             } else {
-                static const int ids[4] = { HK_SHOT, HK_REC, HK_FULL, HK_PAUSE };
-                const int hks[4] = { g_cfg.hkShot, g_cfg.hkRec, g_cfg.hkFull, g_cfg.hkPause };
+                static const int ids[5] = { HK_SHOT, HK_REC, HK_FULL, HK_PAUSE, HK_AONLY };
+                const int hks[5] = { g_cfg.hkShot, g_cfg.hkRec, g_cfg.hkFull, g_cfg.hkPause, g_cfg.hkAonly };
                 BYTE mods = 0;
                 if (GetAsyncKeyState(VK_SHIFT)   & 0x8000) mods |= HOTKEYF_SHIFT;
                 if (GetAsyncKeyState(VK_CONTROL) & 0x8000) mods |= HOTKEYF_CONTROL;
                 if (GetAsyncKeyState(VK_MENU)    & 0x8000) mods |= HOTKEYF_ALT;
-                for (int i = 0; i < 4; i++) {
+                for (int i = 0; i < 5; i++) {
                     int hk = hks[i];
                     if (hk_is_mouse(hk) && LOBYTE((WORD)hk) == vk &&
                         (HIBYTE((WORD)hk) & (HOTKEYF_SHIFT | HOTKEYF_CONTROL | HOTKEYF_ALT)) == mods) {
@@ -379,6 +379,7 @@ void hotkeys_unregister(void)
     UnregisterHotKey(g_main, HK_REC);
     UnregisterHotKey(g_main, HK_FULL);
     UnregisterHotKey(g_main, HK_PAUSE);
+    UnregisterHotKey(g_main, HK_AONLY);
     if (g_hkMouseHook) {
         UnhookWindowsHookEx(g_hkMouseHook);
         g_hkMouseHook = NULL;
@@ -388,15 +389,16 @@ void hotkeys_unregister(void)
 
 void hotkeys_register(void)
 {
-    const struct { int id, hk, err; } list[4] = {
+    const struct { int id, hk, err; } list[5] = {
         { HK_SHOT,  g_cfg.hkShot,  S_HK_IMG },
         { HK_REC,   g_cfg.hkRec,   S_HK_VID },
         { HK_FULL,  g_cfg.hkFull,  S_HK_FULL },
         { HK_PAUSE, g_cfg.hkPause, S_HK_PAUSE },
+        { HK_AONLY, g_cfg.hkAonly, S_HK_AONLY },
     };
     BOOL needMouse = FALSE;
     hotkeys_unregister();
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 5; i++) {
         int hk = list[i].hk;
         if (hk_is_mouse(hk)) {
             needMouse = TRUE;
@@ -1532,32 +1534,32 @@ LRESULT CALLBACK CfgProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 SendMessageW(ud, UDM_SETBUDDY, (WPARAM)ed, 0);
             }
         }
-        mk(h, L"STATIC", T(S_QP_HINT), SS_LEFT, 18, 316, 556, 68, 0);
+        mk(h, L"STATIC", T(S_QP_HINT), SS_LEFT, 18, 296, 556, 58, 0);
         qp_enable(h);
 
         mk(h, L"BUTTON", T(S_CHK_AUDIO), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 54, 268, 22, ID_CHK_AUDIO);
         CheckDlgButton(h, ID_CHK_AUDIO, g_cfg.audio ? BST_CHECKED : BST_UNCHECKED);
         mk(h, L"BUTTON", T(S_CHK_MIC), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 78, 268, 22, ID_CHK_MIC);
         CheckDlgButton(h, ID_CHK_MIC, g_cfg.mic ? BST_CHECKED : BST_UNCHECKED);
-        mk(h, L"BUTTON", T(S_CHK_AONLY), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 102, 268, 22, ID_CHK_AONLY);
-        CheckDlgButton(h, ID_CHK_AONLY, g_cfg.aonly ? BST_CHECKED : BST_UNCHECKED);
 
-        mk(h, L"STATIC", T(S_ROW_RSOUND), SS_LEFT, 306, 138, 130, 20, 0);
+        mk(h, L"STATIC", T(S_ROW_RSOUND), SS_LEFT, 306, 110, 130, 20, 0);
         {
             static const int sid[4] = { S_SND_DEF, S_SND_SHUT, S_SND_FILE, S_SND_NONE };
-            HWND cs = mk(h, L"COMBOBOX", NULL, WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 444, 134, 130, 200, ID_CMB_RSND);
+            HWND cs = mk(h, L"COMBOBOX", NULL, WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 444, 106, 130, 200, ID_CMB_RSND);
             for (int k = 0; k < 4; k++) SendMessageW(cs, CB_ADDSTRING, 0, (LPARAM)T(sid[k]));
             SendMessageW(cs, CB_SETCURSEL, (g_cfg.soundRec >= 0 && g_cfg.soundRec < 4) ? g_cfg.soundRec : 0, 0);
         }
-        mk(h, L"BUTTON", T(S_CHK_CURSOR), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 164, 268, 22, ID_CHK_CURSOR);
+        mk(h, L"BUTTON", T(S_CHK_CURSOR), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 136, 268, 22, ID_CHK_CURSOR);
         CheckDlgButton(h, ID_CHK_CURSOR, g_cfg.cursor ? BST_CHECKED : BST_UNCHECKED);
-        mk(h, L"BUTTON", T(S_CHK_CLICKS), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 188, 268, 22, ID_CHK_CLICKS);
+        mk(h, L"BUTTON", T(S_CHK_CLICKS), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 160, 268, 22, ID_CHK_CLICKS);
         CheckDlgButton(h, ID_CHK_CLICKS, g_cfg.clicks ? BST_CHECKED : BST_UNCHECKED);
-        mk(h, L"BUTTON", T(S_CHK_VFR), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 212, 268, 22, ID_CHK_VFR);
+        mk(h, L"BUTTON", T(S_CHK_VFR), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 184, 268, 22, ID_CHK_VFR);
         CheckDlgButton(h, ID_CHK_VFR, g_cfg.vfr ? BST_CHECKED : BST_UNCHECKED);
-        mk(h, L"BUTTON", T(S_CHK_GPU), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 236, 268, 22, ID_CHK_GPU);
+        mk(h, L"BUTTON", T(S_CHK_FORCE), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 208, 268, 22, ID_CHK_FORCE);
+        CheckDlgButton(h, ID_CHK_FORCE, g_cfg.forceFrame ? BST_CHECKED : BST_UNCHECKED);
+        mk(h, L"BUTTON", T(S_CHK_GPU), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 232, 268, 22, ID_CHK_GPU);
         CheckDlgButton(h, ID_CHK_GPU, g_cfg.gpu ? BST_CHECKED : BST_UNCHECKED);
-        mk(h, L"STATIC", T(S_GPU_HINT), SS_LEFT, 306, 260, 268, 42, 0);
+        mk(h, L"STATIC", T(S_GPU_HINT), SS_LEFT, 306, 256, 268, 34, 0);
         mk(h, L"STATIC", T(S_ROW_DELAY), SS_LEFT, 606, 118, 130, 20, 0);
         {
             static const int dids[4] = { S_DLY_0, S_DLY_3, S_DLY_5, S_DLY_10 };
@@ -1610,10 +1612,12 @@ LRESULT CALLBACK CfgProc(HWND h, UINT m, WPARAM w, LPARAM l)
         mk(h, HOTKEY_CLASSW, L"", WS_TABSTOP | WS_BORDER, 444, 424, 130, 22, ID_HK_PAUSE);
         mk(h, L"STATIC", T(S_HK_LBL_FULL), SS_LEFT, 306, 456, 130, 20, 0);
         mk(h, HOTKEY_CLASSW, L"", WS_TABSTOP | WS_BORDER, 444, 452, 130, 22, ID_HK_FULL);
+        mk(h, L"STATIC", T(S_HK_LBL_AONLY), SS_LEFT, 306, 484, 130, 20, 0);
+        mk(h, HOTKEY_CLASSW, L"", WS_TABSTOP | WS_BORDER, 444, 480, 130, 22, ID_HK_AONLY);
         {
-            static const int hkIds[3] = { ID_HK_REC, ID_HK_PAUSE, ID_HK_FULL };
-            const int hkVals[3] = { g_cfg.hkRec, g_cfg.hkPause, g_cfg.hkFull };
-            for (int k = 0; k < 3; k++) {
+            static const int hkIds[4] = { ID_HK_REC, ID_HK_PAUSE, ID_HK_FULL, ID_HK_AONLY };
+            const int hkVals[4] = { g_cfg.hkRec, g_cfg.hkPause, g_cfg.hkFull, g_cfg.hkAonly };
+            for (int k = 0; k < 4; k++) {
                 HWND hkc = GetDlgItem(h, hkIds[k]);
                 SendMessageW(hkc, HKM_SETRULES, HKCOMB_S, MAKELPARAM(HOTKEYF_CONTROL | HOTKEYF_ALT, 0));
                 SendMessageW(hkc, HKM_SETHOTKEY, (WPARAM)hkVals[k], 0);
@@ -1646,7 +1650,7 @@ LRESULT CALLBACK CfgProc(HWND h, UINT m, WPARAM w, LPARAM l)
             cfg_save();
             if (r->tgt == &g_cfg.sound) play_shutter();
         } else if (id == ID_CHK_AUDIO || id == ID_CHK_CURSOR || id == ID_CHK_VFR || id == ID_CHK_GPU ||
-                   id == ID_CHK_MIC || id == ID_CHK_CLIP || id == ID_CHK_CLICKS || id == ID_CHK_AONLY) {
+                   id == ID_CHK_MIC || id == ID_CHK_CLIP || id == ID_CHK_CLICKS || id == ID_CHK_FORCE) {
             int on = IsDlgButtonChecked(h, id) == BST_CHECKED;
             if (id == ID_CHK_AUDIO)       g_cfg.audio = on;
             else if (id == ID_CHK_CURSOR) g_cfg.cursor = on;
@@ -1655,7 +1659,7 @@ LRESULT CALLBACK CfgProc(HWND h, UINT m, WPARAM w, LPARAM l)
             else if (id == ID_CHK_MIC)    g_cfg.mic = on;
             else if (id == ID_CHK_CLIP)   g_cfg.clip = on;
             else if (id == ID_CHK_CLICKS) g_cfg.clicks = on;
-            else if (id == ID_CHK_AONLY)  g_cfg.aonly = on;
+            else if (id == ID_CHK_FORCE)  g_cfg.forceFrame = on;
             cfg_save();
         } else if (id == ID_BTN_DIR && code == BN_CLICKED) {
             WCHAR cur[MAX_PATH];
@@ -1665,12 +1669,14 @@ LRESULT CALLBACK CfgProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 cfg_save();
                 dir_refresh(h);
             }
-        } else if ((id == ID_HK_SHOT || id == ID_HK_REC || id == ID_HK_FULL || id == ID_HK_PAUSE) && code == EN_CHANGE) {
+        } else if ((id == ID_HK_SHOT || id == ID_HK_REC || id == ID_HK_FULL || id == ID_HK_PAUSE ||
+                    id == ID_HK_AONLY) && code == EN_CHANGE) {
             int v = (int)LOWORD(SendMessageW((HWND)l, HKM_GETHOTKEY, 0, 0));
             if (!LOBYTE((WORD)v)) v = 0;
             if (id == ID_HK_SHOT)      g_cfg.hkShot = v;
             else if (id == ID_HK_REC)  g_cfg.hkRec = v;
             else if (id == ID_HK_FULL) g_cfg.hkFull = v;
+            else if (id == ID_HK_AONLY) g_cfg.hkAonly = v;
             else                       g_cfg.hkPause = v;
             cfg_save();
         } else if ((id == ID_COL_FRAME || id == ID_COL_TITLE) && code == BN_CLICKED) {
