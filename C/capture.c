@@ -255,11 +255,13 @@ static void vfr_commit(REC *s, IMFSample **pend, UINT64 *pendTs, IMFSample *sp, 
         if (*pend) {
             IMFSample_SetSampleDuration(*pend, (LONGLONG)(now - *pendTs));
             IMFSinkWriter_WriteSample(s->sw, s->vidx, *pend);
+            s->vframes++;
             REL(*pend);
         }
         *pend = sp; *pendTs = now;
     } else {
         IMFSinkWriter_WriteSample(s->sw, s->vidx, sp);
+        s->vframes++;
         REL(sp);
     }
 }
@@ -271,6 +273,7 @@ static void vfr_flush(REC *s, IMFSample **pend, UINT64 *pendTs, UINT64 dur)
     end = now100_s(s);
     IMFSample_SetSampleDuration(*pend, (LONGLONG)(end > *pendTs + dur ? end - *pendTs : dur));
     IMFSinkWriter_WriteSample(s->sw, s->vidx, *pend);
+    s->vframes++;
     REL(*pend);
     *pend = NULL;
 }
@@ -573,27 +576,33 @@ static BOOL gpu_region_dirty(GPUCAP *g, const DXGI_OUTDUPL_FRAME_INFO *fi)
 static BOOL gpu_content_diff(GPUCAP *g)
 {
     D3D11_BOX box; D3D11_MAPPED_SUBRESOURCE ms;
-    UINT y, pitch; BOOL diff;
-    if (!g->cmpTex && !gpu_tex(g, &g->cmpTex, g->w, g->h, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ)) { g->cmpTex = NULL; return TRUE; }
+    UINT y, pitch; BOOL diff; HANDLE dh = NULL;
+    if (!g->cmpTex && !gpu_tex(g, &g->cmpTex, g->w, g->h, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ)) { g->cmpTex = NULL; g->verr++; return TRUE; }
     box.left = (UINT)g->rx; box.top = (UINT)g->ry; box.front = 0;
     box.right = (UINT)(g->rx + g->w); box.bottom = (UINT)(g->ry + g->h); box.back = 1;
+    if (g->mgr) IMFDXGIDeviceManager_LockDevice(g->mgr, g->mgrToken, &dh, TRUE);
     ID3D11DeviceContext_CopySubresourceRegion(g->ctx, (ID3D11Resource *)g->cmpTex, 0, 0, 0, 0, (ID3D11Resource *)g->full, 0, &box);
-    if (FAILED(ID3D11DeviceContext_Map(g->ctx, (ID3D11Resource *)g->cmpTex, 0, D3D11_MAP_READ, 0, &ms))) return TRUE;
-    pitch = (UINT)ms.RowPitch;
-    diff = !g->cmpHave;
-    if (!diff)
-        for (y = 0; y < (UINT)g->h && !diff; y++)
-            if (memcmp((BYTE *)ms.pData + (size_t)y * pitch, g->cmpBits + (size_t)y * g->cmpPitch, (size_t)g->w * 4) != 0) diff = TRUE;
-    if (diff) {
-        if (!g->cmpBits) g->cmpBits = (BYTE *)malloc((size_t)g->w * g->h * 4);
-        if (g->cmpBits) {
-            for (y = 0; y < (UINT)g->h; y++)
-                memcpy(g->cmpBits + (size_t)y * pitch, (BYTE *)ms.pData + (size_t)y * pitch, (size_t)g->w * 4);
-            g->cmpPitch = pitch;
-            g->cmpHave = TRUE;
+    if (SUCCEEDED(ID3D11DeviceContext_Map(g->ctx, (ID3D11Resource *)g->cmpTex, 0, D3D11_MAP_READ, 0, &ms))) {
+        pitch = (UINT)ms.RowPitch;
+        diff = !g->cmpHave;
+        if (!diff)
+            for (y = 0; y < (UINT)g->h && !diff; y++)
+                if (memcmp((BYTE *)ms.pData + (size_t)y * pitch, g->cmpBits + (size_t)y * g->cmpPitch, (size_t)g->w * 4) != 0) diff = TRUE;
+        if (diff) {
+            if (!g->cmpBits) g->cmpBits = (BYTE *)malloc((size_t)g->w * g->h * 4);
+            if (g->cmpBits) {
+                for (y = 0; y < (UINT)g->h; y++)
+                    memcpy(g->cmpBits + (size_t)y * pitch, (BYTE *)ms.pData + (size_t)y * pitch, (size_t)g->w * 4);
+                g->cmpPitch = pitch;
+                g->cmpHave = TRUE;
+            }
         }
+        ID3D11DeviceContext_Unmap(g->ctx, (ID3D11Resource *)g->cmpTex, 0);
+    } else {
+        g->verr++;
+        diff = TRUE;
     }
-    ID3D11DeviceContext_Unmap(g->ctx, (ID3D11Resource *)g->cmpTex, 0);
+    if (g->mgr) IMFDXGIDeviceManager_UnlockDevice(g->mgr, g->mgrToken, FALSE);
     return diff;
 }
 
@@ -846,7 +855,8 @@ DWORD WINAPI video_thread_gpu(LPVOID p)
 
         if (vfr && pend && now - pendTs < 10000000ULL && !force) {
             if (!dirty) continue;
-            if (!gpu_content_diff(g)) { dirty = FALSE; continue; }
+            if (!gpu_content_diff(g)) { ss->vsame++; dirty = FALSE; continue; }
+            ss->vchg++;
         }
         {
             IMFSample *sp = gpu_frame(ss, g, ss->cursor, now);

@@ -149,6 +149,7 @@ typedef struct {
     int cw, ch; BYTE *cbgra, *cmode;
     BYTE *scratch;
     ID3D11Texture2D *cmpTex; BYTE *cmpBits; UINT cmpPitch; BOOL cmpHave;
+    UINT verr;
 } GPUCAP;
 
 typedef struct {
@@ -175,6 +176,8 @@ typedef struct {
     BOOL micFloat;
     int arate, ach;
     UINT64 aframes;
+    /* statistiques vidéo (diagnostic VFR) */
+    UINT64 vframes, vchg, vsame;
     /* effets de clic */
     CLICKRING clickRings[MAX_CLICKS];
     int clickCount;
@@ -292,6 +295,10 @@ typedef struct {
     X(S_STUCK_START_M, L"The encoder did not respond in time. The attempt was abandoned; please try again.", L"L\u2019encodeur n\u2019a pas r\u00e9pondu \u00e0 temps. La tentative a \u00e9t\u00e9 abandonn\u00e9e ; r\u00e9essayez.", L"El codificador no respondi\u00f3 a tiempo. El intento se abandon\u00f3; int\u00e9ntalo de nuevo.", L"Der Encoder hat nicht rechtzeitig geantwortet. Der Versuch wurde abgebrochen; bitte erneut versuchen.") \
     X(S_STUCK_STOP_T, L"Recording stopped (forced)", L"Enregistrement arr\u00eat\u00e9 (forc\u00e9)", L"Grabaci\u00f3n detenida (forzada)", L"Aufnahme gestoppt (erzwungen)") \
     X(S_STUCK_STOP_M, L"The encoder did not finish in time; the file may be incomplete.", L"L\u2019encodeur n\u2019a pas termin\u00e9 \u00e0 temps ; le fichier est peut-\u00eatre incomplet.", L"El codificador no termin\u00f3 a tiempo; el archivo puede estar incompleto.", L"Der Encoder hat nicht rechtzeitig beendet; die Datei ist m\u00f6glicherweise unvollst\u00e4ndig.") \
+    X(S_VSTAT_T, L"Recording stats", L"Statistiques d\u2019enregistrement", L"Estad\u00edsticas de grabaci\u00f3n", L"Aufnahmestatistik") \
+    X(S_VSTAT_M, L"Video: %I64u frames in %I64u s \u2014 VFR %s \u2014 compare: %I64u changed, %I64u identical, %I64u errors", L"Vid\u00e9o : %I64u frames en %I64u s \u2014 VFR %s \u2014 comparaison : %I64u modifi\u00e9es, %I64u identiques, %I64u erreurs", L"V\u00eddeo: %I64u fotogramas en %I64u s \u2014 VFR %s \u2014 comparaci\u00f3n: %I64u cambiados, %I64u id\u00e9nticos, %I64u errores", L"Video: %I64u Frames in %I64u s \u2014 VFR %s \u2014 Vergleich: %I64u ge\u00e4ndert, %I64u identisch, %I64u Fehler") \
+    X(S_VFR_ON, L"variable", L"variable", L"variable", L"variabel") \
+    X(S_VFR_OFF, L"constant", L"constant", L"constant", L"konstant") \
     X(S_GPU_FB_M, L"Unavailable here: using the classic method.", L"Indisponible ici : méthode classique utilisée.", L"No disponible aquí: se usa el método clásico.", L"Hier nicht verfügbar: klassische Methode wird verwendet.") \
     X(S_RC_LBL, L"Rate control", L"Contrôle du débit", L"Control de tasa", L"Ratensteuerung") \
     X(S_RC_BR, L"Target bitrate", L"Débit cible", L"Tasa de bits objetivo", L"Ziel-Bitrate") \
