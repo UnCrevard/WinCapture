@@ -617,9 +617,12 @@ static void gpu_on_frame(GPUCAP *g, const DXGI_OUTDUPL_FRAME_INFO *fi, IDXGIReso
         }
     }
     if (cursorOn && fi->LastMouseUpdateTime.QuadPart != 0) {
+        POINT np = fi->PointerPosition.Position;
+        BOOL nv = fi->PointerPosition.Visible != 0;
+        BOOL changed = nv != g->ptrVisible || np.x != g->ptrPos.x || np.y != g->ptrPos.y || fi->PointerShapeBufferSize > 0;
         BOOL was = gpu_cursor_in_region(g);
-        g->ptrVisible = fi->PointerPosition.Visible != 0;
-        g->ptrPos = fi->PointerPosition.Position;
+        g->ptrVisible = nv;
+        g->ptrPos = np;
         if (fi->PointerShapeBufferSize > 0) {
             DXGI_OUTDUPL_POINTER_SHAPE_INFO si; UINT need = 0;
             if (fi->PointerShapeBufferSize > g->shapeCap) {
@@ -631,7 +634,7 @@ static void gpu_on_frame(GPUCAP *g, const DXGI_OUTDUPL_FRAME_INFO *fi, IDXGIReso
             if (g->shape && SUCCEEDED(IDXGIOutputDuplication_GetFramePointerShape(g->dupl, g->shapeCap, g->shape, &need, &si)))
                 gpu_build_cursor(g, &si, g->shape);
         }
-        if (was || gpu_cursor_in_region(g)) *dirty = TRUE;
+        if (changed && (was || gpu_cursor_in_region(g))) *dirty = TRUE;
     }
 }
 
