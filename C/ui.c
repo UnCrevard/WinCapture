@@ -1501,7 +1501,7 @@ LRESULT CALLBACK CfgProc(HWND h, UINT m, WPARAM w, LPARAM l)
         {
             HWND cb = mk(h, L"COMBOBOX", NULL, WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 156, 54, 130, 200, ID_CMB_CONTAINER);
             SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"MP4");
-            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"MPEG-TS");
+            SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)L"MPEG-PS");
             SendMessageW(cb, CB_SETCURSEL, g_cfg.container == 1 ? 1 : 0, 0);
         }
         mk(h, L"STATIC", T(S_RC_LBL), SS_LEFT, 18, 148, 130, 20, 0);
