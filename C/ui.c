@@ -360,7 +360,8 @@ static LRESULT CALLBACK HkMouseProc(int code, WPARAM w, LPARAM l)
                 if (GetAsyncKeyState(VK_MENU)    & 0x8000) mods |= HOTKEYF_ALT;
                 for (int i = 0; i < 4; i++) {
                     int hk = hks[i];
-                    if (hk_is_mouse(hk) && LOBYTE((WORD)hk) == vk &&
+                    BYTE hvk = LOBYTE((WORD)hk);
+                    if ((hvk == VK_XBUTTON1 || hvk == VK_XBUTTON2) && hvk == vk &&
                         (HIBYTE((WORD)hk) & (HOTKEYF_SHIFT | HOTKEYF_CONTROL | HOTKEYF_ALT)) == mods) {
                         if (vk < ARRAYSIZE(g_eatMouseUp)) g_eatMouseUp[vk] = 1;
                         PostMessageW(g_main, WM_HOTKEY, (WPARAM)ids[i], 0);
@@ -388,25 +389,32 @@ void hotkeys_unregister(void)
 
 void hotkeys_register(void)
 {
-    const struct { int id, hk, err; } list[4] = {
-        { HK_SHOT,  g_cfg.hkShot,  S_HK_IMG },
-        { HK_REC,   g_cfg.hkRec,   S_HK_VID },
-        { HK_FULL,  g_cfg.hkFull,  S_HK_FULL },
-        { HK_PAUSE, g_cfg.hkPause, S_HK_PAUSE },
-    };
-    BOOL needMouse = FALSE;
-    hotkeys_unregister();
+    int *const hks[4] = { &g_cfg.hkShot, &g_cfg.hkRec, &g_cfg.hkFull, &g_cfg.hkPause };
     for (int i = 0; i < 4; i++) {
-        int hk = list[i].hk;
-        if (hk_is_mouse(hk)) {
-            needMouse = TRUE;
-        } else if (LOBYTE((WORD)hk) &&
-                   !RegisterHotKey(g_main, list[i].id, hk_mods(hk), LOBYTE((WORD)hk))) {
-            balloon(T(S_HK_T), T(list[i].err));
-        }
+        BYTE hvk = LOBYTE((WORD)*hks[i]);
+        if (hvk == VK_LBUTTON || hvk == VK_RBUTTON || hvk == VK_MBUTTON) *hks[i] = 0;
     }
-    if (needMouse)
-        g_hkMouseHook = SetWindowsHookExW(WH_MOUSE_LL, HkMouseProc, GetModuleHandleW(NULL), 0);
+    {
+        const struct { int id, hk, err; } list[4] = {
+            { HK_SHOT,  g_cfg.hkShot,  S_HK_IMG },
+            { HK_REC,   g_cfg.hkRec,   S_HK_VID },
+            { HK_FULL,  g_cfg.hkFull,  S_HK_FULL },
+            { HK_PAUSE, g_cfg.hkPause, S_HK_PAUSE },
+        };
+        BOOL needMouse = FALSE;
+        hotkeys_unregister();
+        for (int i = 0; i < 4; i++) {
+            int hk = list[i].hk;
+            if (hk_is_mouse(hk)) {
+                needMouse = TRUE;
+            } else if (LOBYTE((WORD)hk) &&
+                       !RegisterHotKey(g_main, list[i].id, hk_mods(hk), LOBYTE((WORD)hk))) {
+                balloon(T(S_HK_T), T(list[i].err));
+            }
+        }
+        if (needMouse)
+            g_hkMouseHook = SetWindowsHookExW(WH_MOUSE_LL, HkMouseProc, GetModuleHandleW(NULL), 0);
+    }
 }
 
 static HMENU size_menu(void)
