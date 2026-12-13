@@ -20,6 +20,11 @@ jobs:
           test -d pages
           test -f pages/index.html
 
+      - name: Copier les captures d'écran dans le site
+        run: |
+          mkdir -p pages/screenshots
+          cp docs/screenshots/*.svg pages/screenshots/
+
       - name: Envoyer l'artefact Pages
         uses: actions/upload-pages-artifact@v4
         with:
