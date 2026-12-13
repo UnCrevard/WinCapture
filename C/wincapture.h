@@ -80,7 +80,7 @@ enum {
     IDM_SIZE_ADD = 490, IDM_SIZE_EDIT,
     IDM_SIZE0 = 500,
     ID_COMBO0 = 100, ID_CHK_AUDIO = 150, ID_CHK_CURSOR = 151, ID_CHK_VFR = 152, ID_CHK_GPU = 153,
-    ID_CHK_MIC = 154, ID_CHK_CLIP = 155, ID_CHK_CLICKS = 157,
+    ID_CHK_MIC = 154, ID_CHK_CLIP = 155, ID_CHK_CLICKS = 157, ID_CHK_AONLY = 158,
     ID_BTN_DIR = 160, ID_TXT_DIR,
     ID_HK_SHOT = 170, ID_HK_REC, ID_HK_FULL, ID_HK_PAUSE,
     ID_COL_FRAME = 180, ID_COL_TITLE, ID_EDT_NAME = 185,
@@ -120,6 +120,7 @@ typedef struct {
     int clicks;   /* 1 = halo visuel sur les clics souris en vidéo */
     int hkPause;  /* raccourci global « pause / reprendre » */
     int container; /* 0 = MP4, 1 = MPEG-PS (default) */
+    int aonly;    /* 1 = enregistrer le son seul, sans vidéo */
 } CFG;
 
 #define MAXS 24
@@ -155,7 +156,7 @@ typedef struct {
     DWORD vidx, aidx;
     BOOL hasAudio;
     int w, h, fps;
-    BOOL cursor, vfr, gpu, clicks;
+    BOOL cursor, vfr, gpu, clicks, aonly;
     HANDLE vth, ath, stopEv;
     LARGE_INTEGER freq, t0;
     volatile BOOL paused;
@@ -309,6 +310,9 @@ typedef struct {
     X(S_TIP_PAUSE, L"Pause recording", L"Mettre l’enregistrement en pause", L"Pausar la grabación", L"Aufnahme pausieren") \
     X(S_TIP_RESUME, L"Resume recording", L"Reprendre l’enregistrement", L"Reanudar la grabación", L"Aufnahme fortsetzen") \
     X(S_CHK_MIC, L"Also record microphone", L"Enregistrer aussi le microphone", L"Grabar también el micrófono", L"Auch Mikrofon aufnehmen") \
+    X(S_CHK_AONLY, L"Audio only (no video)", L"Audio seul (sans vidéo)", L"Solo audio (sin vídeo)", L"Nur Audio (ohne Video)") \
+    X(S_AONLY_AUD_T, L"Audio only", L"Audio seul", L"Solo audio", L"Nur Audio") \
+    X(S_AONLY_AUD_M, L"Enable system audio or microphone to record audio only.", L"Activez l’audio système ou le micro pour enregistrer le son seul.", L"Active el audio del sistema o el micrófono para grabar solo sonido.", L"Aktivieren Sie Systemaudio oder Mikrofon, um nur Ton aufzunehmen.") \
     X(S_CHK_CLIP, L"Copy screenshot to clipboard", L"Copier l’image dans le presse-papiers", L"Copiar imagen al portapapeles", L"Bild in Zwischenablage kopieren") \
     X(S_CHK_CLICKS, L"Highlight mouse clicks in video", L"Mettre en évidence les clics souris", L"Resaltar clics del ratón en vídeo", L"Mausklicks im Video hervorheben") \
     X(S_ROW_DELAY, L"Image timer", L"Retardateur (image)", L"Temporizador (imagen)", L"Selbstauslöser (Bild)") \
@@ -439,6 +443,7 @@ UINT64 now100_s(REC *s);
 BOOL rec_paused(void);
 int rec_w(void);
 int rec_h(void);
+BOOL rec_aonly(void);
 IMFMediaType *vtype(const GUID *sub, int w, int h, int fps, int kbps);
 BOOL audio_open(REC *s);
 void audio_close(REC *s);

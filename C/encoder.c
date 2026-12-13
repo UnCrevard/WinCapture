@@ -71,6 +71,7 @@ static REC *rec_get(void)
 BOOL rec_paused(void) { REC *s = rec_get(); return s ? s->paused : FALSE; }
 int rec_w(void)       { REC *s = rec_get(); return s ? s->w : 0; }
 int rec_h(void)       { REC *s = rec_get(); return s ? s->h : 0; }
+BOOL rec_aonly(void)  { REC *s = rec_get(); return s ? s->aonly : FALSE; }
 
 UINT64 raw100_s(REC *s)
 {
@@ -476,7 +477,7 @@ HRESULT sink_open(REC *s, const WCHAR *path, int w, int h, BOOL gpuMode, void *d
     if (FAILED(hr)) return hr;
     IMFAttributes_SetUINT32(at, &MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, 1);
     IMFAttributes_SetUINT32(at, &MF_SINK_WRITER_DISABLE_THROTTLING, 1);
-    if (g_cfg.container == 1) {
+    if (!s->aonly && g_cfg.container == 1) {
         /* Le muxeur MPEG-2 natif écrit le flux TS pendant l'enregistrement. */
         hr = IMFAttributes_SetGUID(at, &MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG2);
         if (FAILED(hr)) { REL(at); return hr; }
@@ -485,7 +486,7 @@ HRESULT sink_open(REC *s, const WCHAR *path, int w, int h, BOOL gpuMode, void *d
         IMFAttributes_SetUnknown(at, &MF_SINK_WRITER_D3D_MANAGER, (IUnknown *)d3dMgr);
     hr = MFCreateSinkWriterFromURL(path, NULL, at, &s->sw);
     REL(at);
-    if (FAILED(hr)) return hr;
+    if (FAILED(hr) || s->aonly) return hr;
 
     t = vtype(g_cfg.vcodec ? &MY_MFVideoFormat_HEVC : &MFVideoFormat_H264, w, h, s->fps, g_cfg.vkbps);
     hr = t ? IMFSinkWriter_AddStream(s->sw, t, &s->vidx) : E_FAIL;
@@ -513,7 +514,7 @@ static void gpu_fallback_balloon(const WCHAR *stage)
 void rec_start(void)
 {
     REC *s, *old; RECT r; IMFMediaType *t = NULL; HRESULT hr;
-    int w, h, w0, h0; BOOL useGpu = FALSE; LONG myGen = g_recGen;
+    int w, h, w0 = 0, h0 = 0; BOOL useGpu = FALSE; LONG myGen = g_recGen;
 
     old = rec_swap_session(NULL);
     if (old) {
@@ -523,19 +524,24 @@ void rec_start(void)
     }
     s = (REC *)calloc(1, sizeof(REC));
     if (!s) { PostMessageW(g_main, WM_RECFAIL, 0, 0); return; }
+    s->aonly = g_cfg.aonly;
 
-    get_region(&r);
-    w0 = w = (r.right - r.left) & ~1; h0 = h = (r.bottom - r.top) & ~1;
-    if (w < 128 || h < 72) {
-        free(s);
-        MessageBoxW(g_main, T(S_TOO_SMALL), T(S_APP), MB_ICONWARNING);
-        PostMessageW(g_main, WM_RECREADY, 0, 0);
-        return;
+    if (s->aonly) {
+        w = h = 0;
+    } else {
+        get_region(&r);
+        w0 = w = (r.right - r.left) & ~1; h0 = h = (r.bottom - r.top) & ~1;
+        if (w < 128 || h < 72) {
+            free(s);
+            MessageBoxW(g_main, T(S_TOO_SMALL), T(S_APP), MB_ICONWARNING);
+            PostMessageW(g_main, WM_RECREADY, 0, 0);
+            return;
+        }
     }
     s->fps = g_cfg.fps; s->cursor = g_cfg.cursor; s->vfr = g_cfg.vfr; s->clicks = g_cfg.clicks;
 
     if (g_recGen != myGen) { free(s); return; }   /* abandonné avant toute ressource */
-    if (g_cfg.gpu) {
+    if (!s->aonly && g_cfg.gpu) {
         if (gpu_init(s, &w, &h, s->fps)) useGpu = TRUE;
         else gpu_fallback_balloon(gpu_fail_stage());
     }
@@ -545,6 +551,13 @@ void rec_start(void)
         if (audio_open(s)) s->hasAudio = TRUE;
         else balloon(T(S_AUDIO_T), T(S_AUDIO_M));
     }
+    if (s->aonly && !s->hasAudio) {
+        audio_close(s);
+        balloon(T(S_AONLY_AUD_T), T(S_AONLY_AUD_M));
+        free(s);
+        PostMessageW(g_main, WM_RECREADY, 0, 0);
+        return;
+    }
 
     if (g_recGen != myGen) {   /* abandonné pendant gpu/audio : rien sur disque, démontage privé */
         if (s->stopEv) SetEvent(s->stopEv);
@@ -553,7 +566,7 @@ void rec_start(void)
         return;
     }
 
-    make_path(TRUE, g_cfg.container == 1 ? L"mpg" : L"mp4", s->path);
+    make_path(!s->aonly, s->aonly ? L"m4a" : (g_cfg.container == 1 ? L"mpg" : L"mp4"), s->path);
 
     hr = sink_open(s, s->path, w, h, useGpu, useGpu ? (void *)s->gc.mgr : NULL);
     if (FAILED(hr) && useGpu) {
@@ -586,7 +599,8 @@ void rec_start(void)
     s->muteUntil = sound_len100(g_cfg.soundRec, g_soundRecPath);
     play_rec_sound();
     s->stopEv = CreateEventW(NULL, TRUE, FALSE, NULL);
-    s->vth = CreateThread(NULL, 0, s->gpu ? video_thread_gpu : video_thread, s, 0, NULL);
+    if (!s->aonly)
+        s->vth = CreateThread(NULL, 0, s->gpu ? video_thread_gpu : video_thread, s, 0, NULL);
     if (s->hasAudio) s->ath = CreateThread(NULL, 0, audio_thread, s, 0, NULL);
 
     /* Point d'engagement : publier la session seulement si le cycle n'a pas

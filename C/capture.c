@@ -326,7 +326,8 @@ DWORD WINAPI video_thread(LPVOID p)
             if (ss->clicks) draw_click_rings_gdi(ss, g.dc, rr.left, rr.top, now);
         }
 
-        if (!vfr || !pend || now - pendTs >= 10000000ULL || click_any_active(ss, now) || memcmp(last, g.bits, size) != 0) {
+        /* garde : au moins une frame toutes les 5 s, même sans changement */
+        if (!vfr || !pend || now - pendTs >= 50000000ULL || click_any_active(ss, now) || memcmp(last, g.bits, size) != 0) {
             IMFSample *sp = make_video_sample(g.bits, size, now, dur);
             if (sp) {
                 vfr_commit(ss, &pend, &pendTs, sp, now, vfr);
@@ -805,7 +806,8 @@ DWORD WINAPI video_thread_gpu(LPVOID p)
         if (click_any_active(ss, now)) dirty = TRUE;
         if (!g->haveImage) continue;
 
-        if (!vfr || !pend || dirty || now - pendTs >= 10000000ULL) {
+        /* garde : au moins une frame toutes les 5 s, même sans changement */
+        if (!vfr || !pend || dirty || now - pendTs >= 50000000ULL) {
             IMFSample *sp = gpu_frame(ss, g, ss->cursor, now);
             if (sp) {
                 IMFSample_SetSampleTime(sp, (LONGLONG)now);
