@@ -1103,7 +1103,7 @@ void pick_end(void)
 
 void pick_start(void)
 {
-    if (g_rec || g_picking || g_full) return;
+    if (g_rec || g_picking) return;
     if (g_uiHidden) { g_uiHidden = FALSE; ui_apply(); }
     uia_init();
     g_picking = TRUE;
@@ -1124,12 +1124,14 @@ void pick_start(void)
 
 void pick_commit(const RECT *b)
 {
-    MONITORINFO mi; int top = b->top - FRAME_TOP;
+    MONITORINFO mi; int top = b->top - FRAME_TOP; BOOL wasFull = g_full;
+    g_full = FALSE;
     mi.cbSize = sizeof mi;
     if (GetMonitorInfoW(MonitorFromRect(b, MONITOR_DEFAULTTONEAREST), &mi) && top < mi.rcMonitor.top)
         top = mi.rcMonitor.top;
     SetWindowPos(g_frame, HWND_TOPMOST, b->left - BORDER, top,
                  (b->right - b->left) + 2 * BORDER, (b->bottom + BORDER) - top, SWP_NOACTIVATE);
+    if (wasFull) ui_apply();
 }
 
 static void pick_apply(void)
