@@ -443,6 +443,7 @@ void layout_bar(HWND h);
 void frame_hole(HWND h);
 void toggle_frame(void);
 void toggle_full(void);
+const WCHAR *gpu_fail_stage(void);
 void toggle_visible(void);
 void apply_opacity(void);
 void apply_exclude_capture(void);

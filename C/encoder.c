@@ -422,6 +422,13 @@ HRESULT sink_open(const WCHAR *path, int w, int h, BOOL gpuMode)
     return hr;
 }
 
+static void gpu_fallback_balloon(const WCHAR *stage)
+{
+    WCHAR fb[160];
+    swprintf_s(fb, ARRAYSIZE(fb), L"%s (%s)", T(S_GPU_FB_M), stage);
+    balloon(T(S_GPU_FB_T), fb);
+}
+
 void rec_start(void)
 {
     RECT r; IMFMediaType *t = NULL; HRESULT hr; int w, h, w0, h0; BOOL useGpu = FALSE;
@@ -438,7 +445,7 @@ void rec_start(void)
 
     if (g_cfg.gpu) {
         if (gpu_init(&w, &h, rc.fps)) useGpu = TRUE;
-        else balloon(T(S_GPU_FB_T), T(S_GPU_FB_M));
+        else gpu_fallback_balloon(gpu_fail_stage());
     }
     rc.w = w; rc.h = h; rc.gpu = useGpu;
 
@@ -456,7 +463,7 @@ void rec_start(void)
         useGpu = FALSE;
         w = w0; h = h0;
         rc.w = w; rc.h = h; rc.gpu = FALSE;
-        balloon(T(S_GPU_FB_T), T(S_GPU_FB_M));
+        gpu_fallback_balloon(L"sink writer");
         hr = sink_open(g_recPath, w, h, FALSE);
     }
     if (FAILED(hr)) goto fail;
