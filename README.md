@@ -17,7 +17,7 @@ Powered by Win32 + UI Automation, the targeter highlights windows and inner UI p
 ![WinCapture window targeting and 4x magnifier](docs/screenshots/window-targeting-magnifier.svg)
 
 ### 3. Active Video Recording & Click Highlights
-During recording, the frame and bar turn crimson (amber when paused) with a live elapsed timer, Pause/Resume button, and optional circular click-highlight rings rendered directly into the video.
+During recording, the frame and bar turn crimson (amber when paused) with a live elapsed timer, the Record button showing a camera (video) or speaker (audio-only) icon, and optional circular click-highlight rings rendered directly into the video.
 
 ![WinCapture active recording with click highlights](docs/screenshots/recording-and-clicks.svg)
 
@@ -41,16 +41,18 @@ The settings window automatically follows your Windows `AppsUseLightTheme` prefe
 - **Per-Monitor V2 DPI Awareness**: Scales crisply across mixed-DPI multi-monitor setups (`app.manifest` + `WM_DPICHANGED`).
 
 ### Video Recording & Encoding
-- **H.264 (AVC) & H.265 (HEVC)** recording to **MPEG-TS (`.ts`)** by default, muxed directly during capture by Windows Media Foundation (`IMFSinkWriter`); optional **`.mp4`** output is also available. No FFmpeg or post-recording remux is used. MPEG-TS is generally still playable if recording is interrupted before finalization.
+- **H.264 (AVC) & H.265 (HEVC)** recording to **MPEG-PS (`.mpg`)** by default, muxed directly during capture by Windows Media Foundation (`IMFSinkWriter`); optional **`.mp4`** output is also available. No FFmpeg or post-recording remux is used.
 - **GPU-Accelerated Pipeline**: Captures frames directly via **DXGI Desktop Duplication** and converts BGRA → NV12 on the GPU using **D3D11 `VideoProcessor`**, feeding hardware encoders with minimal CPU overhead (automatically falls back to GDI if unavailable).
 - **Rate Control Modes**:
   - **Target Bitrate**: `2`, `4`, `8`, `16`, or `32 Mb/s`
   - **Constant Quality (QP)**: Independent `QP` (`0–51`) for `I`, `P`, and `B` frames via `ICodecAPI`
-- **Frame Rates & VFR**: `15`, `24`, `30`, or `60 FPS`, with optional **Variable Frame Rate (VFR)** to skip duplicate frames when screen content is static.
-- **Pause / Resume**: Pause and resume recordings seamlessly without splitting files.
+  - **Auto Constant Quality (VFR)**: with VFR enabled and Target Bitrate selected, encoding switches to constant quality automatically so static scenes don't inflate bitrate
+- **Frame Rates & VFR**: `15`, `24`, `30`, or `60 FPS`, with optional **Variable Frame Rate (VFR)** to skip duplicate frames when screen content is static, plus an optional "force a frame periodically" safety net (one frame every 5 s, toggle in Settings).
+- **Pause / Resume**: Pause and resume recordings seamlessly without splitting files, from the global hotkey or the tray menu (no extra toolbar button).
 - **Cursor & Click Effects**: Optional mouse cursor capture and animated click-ripple halos (blue for left-click, orange for right-click).
 
 ### Audio Capture
+- **Audio-Only Recording**: record just the system/microphone mix to **`.m4a`** (AAC) with no video stream, via a dedicated global hotkey.
 - **System Audio (Loopback)** via WASAPI shared-mode capture.
 - **Optional Microphone Input** mixed in real time with system audio and resampled automatically to `44.1 kHz` or `48 kHz` **AAC** (`96`, `128`, `160`, or `192 kb/s`).
 - **Clean Start/Stop Cues**: Audio capture automatically mutes the duration of WinCapture's own start/stop notification sound so it never leaks into your recording.
@@ -67,10 +69,12 @@ The settings window automatically follows your Windows `AppsUseLightTheme` prefe
   - `%t` — Title of the window under the capture center
   - `%p` — Process name of the captured application
 - **Global Hotkeys** (customizable in Settings):
-  - Screenshot: `Ctrl + Shift + S`
-  - Record / Stop Video: `Ctrl + Shift + R`
-  - Pause / Resume: `Ctrl + Shift + P`
-  - Full Screen: `Ctrl + Shift + F`
+  - Screenshot: `Ctrl + Alt + S`
+  - Record / Stop Video: `Ctrl + Alt + R`
+  - Pause / Resume: `Ctrl + Alt + P`
+  - Full Screen: `Ctrl + Alt + F`
+  - Record / Stop Audio Only: assignable, no default
+  - Mouse side buttons `X1` / `X2` can also be assigned as hotkeys (left/right/middle clicks are never grabbed).
 - **Appearance**: Custom frame and title bar colors, adjustable interface opacity (`0%–80%`), and automatic Windows Dark/Light mode support.
 - **Multilingual UI**: **English**, **Français**, **Español**, and **Deutsch** (auto-detected on first launch, stored alongside all settings in `capture.ini`).
 
