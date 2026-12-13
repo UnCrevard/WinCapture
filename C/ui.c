@@ -519,7 +519,7 @@ void update_title(void)
     }
     wcscpy_s(g_status, ARRAYSIZE(g_status), t);
     SetWindowTextW(g_main, t);
-    InvalidateRect(g_main, &g_textRc, TRUE);
+    InvalidateRect(g_main, &g_textRc, FALSE);
     if (g_shotWait >= 0) InvalidateRect(GetDlgItem(g_main, ID_SHOT), NULL, FALSE);
 }
 
@@ -1185,6 +1185,8 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l)
         HBRUSH grip;
         if (g_textRc.right - g_textRc.left > S(20)) {
             RECT tr = g_textRc;
+            HBRUSH bgb = CreateSolidBrush(title_color());
+            if (bgb) { FillRect(dc, &tr, bgb); DeleteObject(bgb); }
             SelectObject(dc, g_font);
             SetBkMode(dc, TRANSPARENT);
             SetTextColor(dc, text_for(title_color()));

@@ -112,10 +112,9 @@ DWORD WINAPI audio_thread(LPVOID unused)
                 if (FAILED(IAudioCaptureClient_GetBuffer(rc.micCap, &data, &fr, &fl, NULL, NULL))) break;
                 UINT32 needOut = (UINT32)((UINT64)fr * (UINT64)rc.arate / (UINT64)rc.micRate) + 16;
                 if (needOut > tmpCap) {
-                    free(sysF); free(micF);
+                    sysF = (float *)realloc(sysF, (size_t)needOut * rc.ach * sizeof(float));
+                    micF = (float *)realloc(micF, (size_t)needOut * rc.ach * sizeof(float));
                     tmpCap = needOut;
-                    sysF = (float *)malloc((size_t)tmpCap * rc.ach * sizeof(float));
-                    micF = (float *)malloc((size_t)tmpCap * rc.ach * sizeof(float));
                 }
                 if (micF && !rc.paused && now100() >= rc.muteUntil) {
                     outFr = convert_resample(data, fr, rc.micCh, rc.micRate, rc.micFloat,
@@ -133,7 +132,7 @@ DWORD WINAPI audio_thread(LPVOID unused)
                             ringLen++;
                         }
                     } else if (outFr) {
-                        if (outFr > pcmCap) { free(pcm); pcmCap = outFr; pcm = (int16_t *)malloc((size_t)pcmCap * rc.ach * 2); }
+                        if (outFr > pcmCap) { pcm = (int16_t *)realloc(pcm, (size_t)outFr * rc.ach * 2); if (pcm) pcmCap = outFr; }
                         if (pcm) {
                             for (UINT32 i = 0; i < outFr * (UINT32)rc.ach; i++) {
                                 float v = micF[i];
@@ -155,16 +154,15 @@ DWORD WINAPI audio_thread(LPVOID unused)
                 if (FAILED(IAudioCaptureClient_GetBuffer(rc.cap, &data, &fr, &fl, NULL, NULL))) break;
                 UINT32 needOut = (UINT32)((UINT64)fr * (UINT64)rc.arate / (UINT64)rc.sysRate) + 16;
                 if (needOut > tmpCap) {
-                    free(sysF); free(micF);
+                    sysF = (float *)realloc(sysF, (size_t)needOut * rc.ach * sizeof(float));
+                    micF = (float *)realloc(micF, (size_t)needOut * rc.ach * sizeof(float));
                     tmpCap = needOut;
-                    sysF = (float *)malloc((size_t)tmpCap * rc.ach * sizeof(float));
-                    micF = (float *)malloc((size_t)tmpCap * rc.ach * sizeof(float));
                 }
                 if (sysF && !rc.paused && now100() >= rc.muteUntil) {
                     outFr = convert_resample(data, fr, rc.sysCh, rc.sysRate, rc.sysFloat,
                                              (fl & AUDCLNT_BUFFERFLAGS_SILENT) != 0,
                                              sysF, tmpCap, rc.ach, rc.arate, &sysPos);
-                    if (outFr > pcmCap) { free(pcm); pcmCap = outFr; pcm = (int16_t *)malloc((size_t)pcmCap * rc.ach * 2); }
+                    if (outFr > pcmCap) { pcm = (int16_t *)realloc(pcm, (size_t)outFr * rc.ach * 2); if (pcm) pcmCap = outFr; }
                     if (pcm && outFr) {
                         for (UINT32 i = 0; i < outFr; i++) {
                             BOOL haveMic = micRing && ringLen > 0;
@@ -191,7 +189,7 @@ DWORD WINAPI audio_thread(LPVOID unused)
             chunk = (UINT32)(expected - rc.aframes);
             if (chunk > 4800) chunk = 4800;
             if (micRing && ringLen > 0) {
-                if (chunk > pcmCap) { free(pcm); pcmCap = chunk; pcm = (int16_t *)malloc((size_t)pcmCap * rc.ach * 2); }
+                if (chunk > pcmCap) { pcm = (int16_t *)realloc(pcm, (size_t)chunk * rc.ach * 2); if (pcm) pcmCap = chunk; }
                 if (pcm) {
                     for (UINT32 i = 0; i < chunk; i++) {
                         BOOL haveMic = ringLen > 0;
