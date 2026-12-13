@@ -503,20 +503,18 @@ fail:
 
 static void rec_finish(void)
 {
-    HANDLE h[2]; int n = 0; BOOL ok; int i;
+    HANDLE h[2]; int n = 0; int i;
     if (rc.vth) h[n++] = rc.vth;
     if (rc.ath) h[n++] = rc.ath;
-    ok = (n == 0) || WaitForMultipleObjects(n, h, TRUE, 10000) != WAIT_TIMEOUT;
-    if (ok) {
-        for (i = 0; i < n; i++) CloseHandle(h[i]);
-        rc.vth = rc.ath = NULL;
-        play_rec_sound();
-        IMFSinkWriter_Finalize(rc.sw);
-        REL(rc.sw);
-        gpu_free();
-        audio_close();
-        CloseHandle(rc.stopEv);
-    }
+    if (n > 0) WaitForMultipleObjects(n, h, TRUE, INFINITE);
+    for (i = 0; i < n; i++) CloseHandle(h[i]);
+    rc.vth = rc.ath = NULL;
+    play_rec_sound();
+    IMFSinkWriter_Finalize(rc.sw);
+    REL(rc.sw);
+    gpu_free();
+    audio_close();
+    CloseHandle(rc.stopEv);
     wcsncpy_s(g_lastFile, ARRAYSIZE(g_lastFile), g_recPath, _TRUNCATE);
     InterlockedExchange(&g_stopping, 0);
     if (g_stopDone) SetEvent(g_stopDone);
@@ -533,7 +531,8 @@ static DWORD WINAPI rec_stop_thread(LPVOID unused)
 void rec_stop(void)
 {
     HANDLE st = (HANDLE)InterlockedExchangePointer(&g_startTh, NULL);
-    if (st) { WaitForSingleObject(st, 10000); CloseHandle(st); }
+    HANDLE th;
+    if (st) { WaitForSingleObject(st, INFINITE); CloseHandle(st); }
     if (!g_rec) return;
     SetEvent(rc.stopEv);
     g_rec = FALSE;
@@ -541,8 +540,14 @@ void rec_stop(void)
     if (InterlockedExchange(&g_stopping, 1)) return;
     if (!g_stopDone) g_stopDone = CreateEventW(NULL, TRUE, FALSE, NULL);
     if (g_stopDone) ResetEvent(g_stopDone);
-    if (CreateThread(NULL, 0, rec_stop_thread, NULL, 0, NULL) == NULL)
-        rec_finish();
+    th = CreateThread(NULL, 0, rec_stop_thread, NULL, 0, NULL);
+    if (th) CloseHandle(th);
+    else rec_finish();
+}
+
+BOOL rec_busy(void)
+{
+    return g_starting != 0 || g_stopping != 0;
 }
 
 void rec_stop_wait(void)
