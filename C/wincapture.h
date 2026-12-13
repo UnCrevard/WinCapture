@@ -91,7 +91,7 @@ enum {
     ID_SZ_DEL, ID_SZ_UP, ID_SZ_DOWN, ID_SZ_APPLY, ID_SZ_RESET,
     ID_SZ_X, ID_SZ_Y, ID_SZ_USEPOS,
     HK_SHOT = 1, HK_REC = 2, HK_ESC = 3, HK_FULL = 4, HK_PAUSE = 5,
-    TIMER_UI = 1, TIMER_PICK = 2, TIMER_HOVER = 3, TIMER_COUNTDOWN = 4
+    TIMER_UI = 1, TIMER_PICK = 2, TIMER_HOVER = 3, TIMER_COUNTDOWN = 4, TIMER_STARTWD = 5
 };
 
 typedef struct {
@@ -131,6 +131,25 @@ typedef struct { HDC dc; HBITMAP bmp; HGDIOBJ old; void *bits; int w, h; } GRAB;
 #define CLICK_DUR100 3500000ULL  /* 350 ms */
 typedef struct { int x, y, btn; UINT64 t0; } CLICKRING;
 
+/* Contexte GPU (DXGI duplication + D3D11 VideoProcessor) : une instance par session */
+typedef struct {
+    ID3D11Device *dev; ID3D11DeviceContext *ctx;
+    ID3D11VideoDevice *vdev; ID3D11VideoContext *vctx;
+    ID3D11VideoProcessorEnumerator *venum; ID3D11VideoProcessor *vp;
+    IDXGIOutput1 *out1; IDXGIOutputDuplication *dupl;
+    IMFDXGIDeviceManager *mgr; UINT mgrToken;
+    IMFVideoSampleAllocatorEx *alloc;
+    ID3D11Texture2D *full, *desk, *comp, *stage;
+    ID3D11VideoProcessorInputView *vDesk, *vComp;
+    RECT mon; int monW, monH;
+    int w, h, rx, ry;
+    BOOL haveImage, ptrVisible; POINT ptrPos;
+    BYTE *meta; UINT metaCap;
+    BYTE *shape; UINT shapeCap;
+    int cw, ch; BYTE *cbgra, *cmode;
+    BYTE *scratch;
+} GPUCAP;
+
 typedef struct {
     IMFSinkWriter *sw;
     DWORD vidx, aidx;
@@ -159,6 +178,10 @@ typedef struct {
     CLICKRING clickRings[MAX_CLICKS];
     int clickCount;
     BOOL prevL, prevR;
+    /* contexte GPU propre à la session + état de cycle de vie */
+    GPUCAP gc;
+    WCHAR path[MAX_PATH];
+    BOOL clean;
 } REC;
 
 #define STRINGS(X) \
@@ -264,6 +287,10 @@ typedef struct {
     X(S_CHK_GPU, L"GPU capture (DirectX)", L"Capture GPU (DirectX)", L"Captura por GPU (DirectX)", L"GPU-Aufnahme (DirectX)") \
     X(S_GPU_HINT, L"Lowers CPU usage. Falls back to the classic method if the GPU path is unavailable.", L"Réduit l’utilisation du CPU. Bascule sur la méthode classique si le mode GPU est indisponible.", L"Reduce el uso de CPU. Vuelve al método clásico si el modo GPU no está disponible.", L"Senkt die CPU-Last. Wechselt zur klassischen Methode, wenn der GPU-Modus nicht verfügbar ist.") \
     X(S_GPU_FB_T, L"GPU capture", L"Capture GPU", L"Captura por GPU", L"GPU-Aufnahme") \
+    X(S_STUCK_START_T, L"Recording startup stuck", L"D\u00e9marrage de l\u2019enregistrement bloqu\u00e9", L"Inicio de grabaci\u00f3n bloqueado", L"Start der Aufnahme blockiert") \
+    X(S_STUCK_START_M, L"The encoder did not respond in time. The attempt was abandoned; please try again.", L"L\u2019encodeur n\u2019a pas r\u00e9pondu \u00e0 temps. La tentative a \u00e9t\u00e9 abandonn\u00e9e ; r\u00e9essayez.", L"El codificador no respondi\u00f3 a tiempo. El intento se abandon\u00f3; int\u00e9ntalo de nuevo.", L"Der Encoder hat nicht rechtzeitig geantwortet. Der Versuch wurde abgebrochen; bitte erneut versuchen.") \
+    X(S_STUCK_STOP_T, L"Recording stopped (forced)", L"Enregistrement arr\u00eat\u00e9 (forc\u00e9)", L"Grabaci\u00f3n detenida (forzada)", L"Aufnahme gestoppt (erzwungen)") \
+    X(S_STUCK_STOP_M, L"The encoder did not finish in time; the file may be incomplete.", L"L\u2019encodeur n\u2019a pas termin\u00e9 \u00e0 temps ; le fichier est peut-\u00eatre incomplet.", L"El codificador no termin\u00f3 a tiempo; el archivo puede estar incompleto.", L"Der Encoder hat nicht rechtzeitig beendet; die Datei ist m\u00f6glicherweise unvollst\u00e4ndig.") \
     X(S_GPU_FB_M, L"Unavailable here: using the classic method.", L"Indisponible ici : méthode classique utilisée.", L"No disponible aquí: se usa el método clásico.", L"Hier nicht verfügbar: klassische Methode wird verwendet.") \
     X(S_RC_LBL, L"Rate control", L"Contrôle du débit", L"Control de tasa", L"Ratensteuerung") \
     X(S_RC_BR, L"Target bitrate", L"Débit cible", L"Tasa de bits objetivo", L"Ziel-Bitrate") \
@@ -384,13 +411,13 @@ void get_region(RECT *r);
 void take_screenshot(void);
 void shot_trigger(void);
 void shot_countdown_tick(void);
-void click_poll(UINT64 now);
-BOOL click_any_active(UINT64 now);
-void draw_click_rings_gdi(HDC dc, int rx, int ry, UINT64 now);
-BOOL gpu_init(int *pw, int *ph, int fps);
-void gpu_free(void);
-DWORD WINAPI video_thread(LPVOID unused);
-DWORD WINAPI video_thread_gpu(LPVOID unused);
+void click_poll(REC *s, UINT64 now);
+BOOL click_any_active(REC *s, UINT64 now);
+void draw_click_rings_gdi(REC *s, HDC dc, int rx, int ry, UINT64 now);
+BOOL gpu_init(REC *s, int *pw, int *ph, int fps);
+void gpu_free(REC *s);
+DWORD WINAPI video_thread(LPVOID p);
+DWORD WINAPI video_thread_gpu(LPVOID p);
 void pick_start(void);
 void pick_end(void);
 void pick_poll(void);
@@ -403,15 +430,20 @@ void uia_release(void);
 LRESULT CALLBACK MagProc(HWND h, UINT m, WPARAM w, LPARAM l);
 
 /* encoder.c */
-extern REC rc;
-void encoder_set_d3d_manager(void *mgr);
+void rec_init(void);
+void rec_start_watchdog(void);
 UINT64 raw100(void);
 UINT64 now100(void);
+UINT64 raw100_s(REC *s);
+UINT64 now100_s(REC *s);
+BOOL rec_paused(void);
+int rec_w(void);
+int rec_h(void);
 IMFMediaType *vtype(const GUID *sub, int w, int h, int fps, int kbps);
-BOOL audio_open(void);
-void audio_close(void);
-DWORD WINAPI audio_thread(LPVOID unused);
-HRESULT sink_open(const WCHAR *path, int w, int h, BOOL gpuMode);
+BOOL audio_open(REC *s);
+void audio_close(REC *s);
+DWORD WINAPI audio_thread(LPVOID p);
+HRESULT sink_open(REC *s, const WCHAR *path, int w, int h, BOOL gpuMode, void *d3dMgr);
 void rec_start(void);
 void rec_stop(void);
 void rec_stop_wait(void);
