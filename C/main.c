@@ -78,7 +78,7 @@ static const struct { const WCHAR *k; int *v; } g_keys[] = {
     { L"rc_mode", &g_cfg.rcmode }, { L"qp_i", &g_cfg.qpI }, { L"qp_p", &g_cfg.qpP }, { L"qp_b", &g_cfg.qpB },
     { L"hk_full", &g_cfg.hkFull }, { L"sound_rec", &g_cfg.soundRec },
     { L"mic", &g_cfg.mic }, { L"clipboard", &g_cfg.clip },
-    { L"aonly", &g_cfg.aonly },
+    { L"hk_audio", &g_cfg.hkAonly },
     { L"delay", &g_cfg.delay }, { L"clicks", &g_cfg.clicks }, { L"hk_pause", &g_cfg.hkPause },
     { L"container", &g_cfg.container },
 };
@@ -564,6 +564,7 @@ void hotkey_handle(WPARAM id)
     else if (id == HK_ESC)   pick_end();
     else if (id == HK_FULL)  toggle_full();
     else if (id == HK_PAUSE) rec_pause_toggle();
+    else if (id == HK_AONLY) toggle_rec_audio();
 }
 
 /* ------------------------------------------------------------------ */
