@@ -381,6 +381,12 @@ typedef struct {
     BYTE *scratch;
 } GPUCAP;
 static GPUCAP gpu;
+static const WCHAR *g_gpuStage = L"init";
+
+const WCHAR *gpu_fail_stage(void)
+{
+    return g_gpuStage;
+}
 
 void gpu_free(void)
 {
@@ -400,9 +406,9 @@ static BOOL gpu_open_dup(GPUCAP *g)
 {
     DXGI_OUTDUPL_DESC dd;
     REL(g->dupl);
-    if (FAILED(IDXGIOutput1_DuplicateOutput(g->out1, (IUnknown *)g->dev, &g->dupl))) return FALSE;
+    if (FAILED(IDXGIOutput1_DuplicateOutput(g->out1, (IUnknown *)g->dev, &g->dupl))) { g_gpuStage = L"duplication"; return FALSE; }
     IDXGIOutputDuplication_GetDesc(g->dupl, &dd);
-    if (dd.ModeDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || dd.DesktopImageInSystemMemory) { REL(g->dupl); return FALSE; }
+    if (dd.ModeDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || dd.DesktopImageInSystemMemory) { REL(g->dupl); g_gpuStage = L"desktop format"; return FALSE; }
     return TRUE;
 }
 
@@ -437,7 +443,7 @@ BOOL gpu_init(int *pw, int *ph, int fps)
     c.x = (r.left + r.right) / 2; c.y = (r.top + r.bottom) / 2;
     hm = MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST);
 
-    if (FAILED(CreateDXGIFactory1(&MY_IID_IDXGIFactory1, (void **)&fac))) return FALSE;
+    if (FAILED(CreateDXGIFactory1(&MY_IID_IDXGIFactory1, (void **)&fac))) { g_gpuStage = L"DXGI factory"; return FALSE; }
     for (i = 0; !fout; i++) {
         if (IDXGIFactory1_EnumAdapters(fac, i, &ad) == DXGI_ERROR_NOT_FOUND) break;
         for (j = 0; ; j++) {
@@ -448,15 +454,16 @@ BOOL gpu_init(int *pw, int *ph, int fps)
         if (!fout) REL(ad);
     }
     REL(fac);
-    if (!fout) goto fail;
-    if (od.Rotation != DXGI_MODE_ROTATION_IDENTITY && od.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED) goto fail;
+    if (!fout) { g_gpuStage = L"output"; goto fail; }
+    if (od.Rotation != DXGI_MODE_ROTATION_IDENTITY && od.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED) { g_gpuStage = L"rotation"; goto fail; }
     g->mon = od.DesktopCoordinates;
 
+    g_gpuStage = L"D3D11 device";
     if (FAILED(D3D11CreateDevice(ad, D3D_DRIVER_TYPE_UNKNOWN, NULL,
                                  D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
                                  fls, 3, D3D11_SDK_VERSION, &g->dev, NULL, &g->ctx))) goto fail;
     REL(ad);
-    if (FAILED(IDXGIOutput_QueryInterface(fout, &MY_IID_IDXGIOutput1, (void **)&g->out1))) goto fail;
+    if (FAILED(IDXGIOutput_QueryInterface(fout, &MY_IID_IDXGIOutput1, (void **)&g->out1))) { g_gpuStage = L"IDXGIOutput1"; goto fail; }
     REL(fout);
 
     if (SUCCEEDED(ID3D11Device_QueryInterface(g->dev, &MY_IID_ID3D10Multithread, &mt)) && mt) {
@@ -464,14 +471,15 @@ BOOL gpu_init(int *pw, int *ph, int fps)
         vt->SetMultithreadProtected(mt, TRUE);
         vt->Release(mt);
     }
-    if (FAILED(ID3D11Device_QueryInterface(g->dev, &MY_IID_ID3D11VideoDevice, (void **)&g->vdev))) goto fail;
-    if (FAILED(ID3D11DeviceContext_QueryInterface(g->ctx, &MY_IID_ID3D11VideoContext, (void **)&g->vctx))) goto fail;
+    if (FAILED(ID3D11Device_QueryInterface(g->dev, &MY_IID_ID3D11VideoDevice, (void **)&g->vdev))) { g_gpuStage = L"video device"; goto fail; }
+    if (FAILED(ID3D11DeviceContext_QueryInterface(g->ctx, &MY_IID_ID3D11VideoContext, (void **)&g->vctx))) { g_gpuStage = L"video context"; goto fail; }
 
     {
         MFT_REGISTER_TYPE_INFO in, out2;
         in.guidMajorType = MFMediaType_Video;  in.guidSubtype = MFVideoFormat_NV12;
         out2.guidMajorType = MFMediaType_Video;
         out2.guidSubtype = g_cfg.vcodec ? MY_MFVideoFormat_HEVC : MFVideoFormat_H264;
+        g_gpuStage = g_cfg.vcodec ? L"HEVC hardware encoder" : L"H264 hardware encoder";
         if (FAILED(MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
                              &in, &out2, &acts, &nact)) || nact == 0) goto fail;
         for (i = 0; i < nact; i++) IUnknown_Release((IUnknown *)acts[i]);
@@ -485,15 +493,15 @@ BOOL gpu_init(int *pw, int *ph, int fps)
     if (w > g->monW) w = g->monW;
     if (h > g->monH) h = g->monH;
     w &= ~1; h &= ~1;
-    if (w < 128 || h < 72) goto fail;
+    if (w < 128 || h < 72) { g_gpuStage = L"size"; goto fail; }
     g->w = w; g->h = h;
 
     if (!gpu_tex(g, &g->full, g->monW, g->monH, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0) ||
         !gpu_tex(g, &g->desk, w, h, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0) ||
         !gpu_tex(g, &g->comp, w, h, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0) ||
-        !gpu_tex(g, &g->stage, 256, 256, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ)) goto fail;
+        !gpu_tex(g, &g->stage, 256, 256, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ)) { g_gpuStage = L"textures"; goto fail; }
     g->scratch = (BYTE *)malloc((size_t)256 * 256 * 4);
-    if (!g->scratch) goto fail;
+    if (!g->scratch) { g_gpuStage = L"scratch"; goto fail; }
 
     ZeroMemory(&cd, sizeof cd);
     cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
@@ -502,13 +510,13 @@ BOOL gpu_init(int *pw, int *ph, int fps)
     cd.OutputFrameRate = cd.InputFrameRate;
     cd.OutputWidth = (UINT)w; cd.OutputHeight = (UINT)h;
     cd.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
-    if (FAILED(ID3D11VideoDevice_CreateVideoProcessorEnumerator(g->vdev, &cd, &g->venum))) goto fail;
+    if (FAILED(ID3D11VideoDevice_CreateVideoProcessorEnumerator(g->vdev, &cd, &g->venum))) { g_gpuStage = L"VP enumerator"; goto fail; }
     if (FAILED(ID3D11VideoProcessorEnumerator_CheckVideoProcessorFormat(g->venum, DXGI_FORMAT_NV12, &fmt)) ||
-        !(fmt & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT)) goto fail;
+        !(fmt & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT)) { g_gpuStage = L"NV12 output"; goto fail; }
     fmt = 0;
     if (FAILED(ID3D11VideoProcessorEnumerator_CheckVideoProcessorFormat(g->venum, DXGI_FORMAT_B8G8R8A8_UNORM, &fmt)) ||
-        !(fmt & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT)) goto fail;
-    if (FAILED(ID3D11VideoDevice_CreateVideoProcessor(g->vdev, g->venum, 0, &g->vp))) goto fail;
+        !(fmt & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT)) { g_gpuStage = L"BGRA input"; goto fail; }
+    if (FAILED(ID3D11VideoDevice_CreateVideoProcessor(g->vdev, g->venum, 0, &g->vp))) { g_gpuStage = L"video processor"; goto fail; }
     ZeroMemory(&csIn, sizeof csIn);  csIn.RGB_Range = 0;
     ZeroMemory(&csOut, sizeof csOut); csOut.YCbCr_Matrix = 1;
     csOut.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
@@ -521,17 +529,17 @@ BOOL gpu_init(int *pw, int *ph, int fps)
     iv.FourCC = 0; iv.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
     iv.Texture2D.MipSlice = 0; iv.Texture2D.ArraySlice = 0;
     if (FAILED(ID3D11VideoDevice_CreateVideoProcessorInputView(g->vdev, (ID3D11Resource *)g->desk, g->venum, &iv, &g->vDesk)) ||
-        FAILED(ID3D11VideoDevice_CreateVideoProcessorInputView(g->vdev, (ID3D11Resource *)g->comp, g->venum, &iv, &g->vComp))) goto fail;
+        FAILED(ID3D11VideoDevice_CreateVideoProcessorInputView(g->vdev, (ID3D11Resource *)g->comp, g->venum, &iv, &g->vComp))) { g_gpuStage = L"input views"; goto fail; }
 
-    if (FAILED(MFCreateDXGIDeviceManager(&g->mgrToken, &g->mgr))) goto fail;
-    if (FAILED(IMFDXGIDeviceManager_ResetDevice(g->mgr, (IUnknown *)g->dev, g->mgrToken))) goto fail;
+    if (FAILED(MFCreateDXGIDeviceManager(&g->mgrToken, &g->mgr))) { g_gpuStage = L"MF device manager"; goto fail; }
+    if (FAILED(IMFDXGIDeviceManager_ResetDevice(g->mgr, (IUnknown *)g->dev, g->mgrToken))) { g_gpuStage = L"MF reset device"; goto fail; }
     encoder_set_d3d_manager(g->mgr);
     if (FAILED(MFCreateVideoSampleAllocatorEx(&MY_IID_IMFVideoSampleAllocatorEx, (void **)&g->alloc))) goto fail;
     if (FAILED(IMFVideoSampleAllocatorEx_SetDirectXManager(g->alloc, (IUnknown *)g->mgr))) goto fail;
     nv = vtype(&MFVideoFormat_NV12, w, h, fps, 0);
-    if (!nv || FAILED(MFCreateAttributes(&aa, 1))) goto fail;
+    if (!nv || FAILED(MFCreateAttributes(&aa, 1))) { g_gpuStage = L"allocator"; goto fail; }
     IMFAttributes_SetUINT32(aa, &MF_SA_D3D11_BINDFLAGS, D3D11_BIND_RENDER_TARGET);
-    if (FAILED(IMFVideoSampleAllocatorEx_InitializeSampleAllocatorEx(g->alloc, 3, 8, aa, nv))) goto fail;
+    if (FAILED(IMFVideoSampleAllocatorEx_InitializeSampleAllocatorEx(g->alloc, 3, 8, aa, nv))) { g_gpuStage = L"allocator init"; goto fail; }
     REL(aa); REL(nv);
 
     *pw = w; *ph = h;
