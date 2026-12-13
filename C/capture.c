@@ -366,6 +366,19 @@ typedef struct {
     BOOL    (STDMETHODCALLTYPE *GetMultithreadProtected)(void *);
 } MTVTBL;
 
+/* IMFDXGIDeviceManager : déclarée à la main (pas de fonctions inline MinGW) */
+typedef struct {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *, REFIID, void **);
+    ULONG   (STDMETHODCALLTYPE *AddRef)(void *);
+    ULONG   (STDMETHODCALLTYPE *Release)(void *);
+    HRESULT (STDMETHODCALLTYPE *ResetDevice)(void *, void *, DWORD);
+    HRESULT (STDMETHODCALLTYPE *OpenDeviceHandle)(void *, HANDLE *);
+    HRESULT (STDMETHODCALLTYPE *CloseDeviceHandle)(void *, HANDLE);
+    HRESULT (STDMETHODCALLTYPE *LockDevice)(void *, HANDLE, void **, BOOL);
+    HRESULT (STDMETHODCALLTYPE *UnlockDevice)(void *, HANDLE, BOOL);
+    HRESULT (STDMETHODCALLTYPE *GetVideoService)(void *, HANDLE, REFIID, void **);
+} MGRVTBL;
+
 /* Le contexte GPU (GPUCAP) est déclaré dans wincapture.h : il vit dans la
  * session REC de l'enregistrement en cours, pas dans un global. */
 static const WCHAR *g_gpuStage = L"init";
@@ -576,11 +589,15 @@ static BOOL gpu_region_dirty(GPUCAP *g, const DXGI_OUTDUPL_FRAME_INFO *fi)
 static BOOL gpu_content_diff(GPUCAP *g)
 {
     D3D11_BOX box; D3D11_MAPPED_SUBRESOURCE ms;
-    UINT y, pitch; BOOL diff; HANDLE dh = NULL;
+    UINT y, pitch; BOOL diff, locked = FALSE; HANDLE dh = NULL;
+    MGRVTBL *mv = g->mgr ? *(MGRVTBL **)g->mgr : NULL;
     if (!g->cmpTex && !gpu_tex(g, &g->cmpTex, g->w, g->h, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ)) { g->cmpTex = NULL; g->verr++; return TRUE; }
     box.left = (UINT)g->rx; box.top = (UINT)g->ry; box.front = 0;
     box.right = (UINT)(g->rx + g->w); box.bottom = (UINT)(g->ry + g->h); box.back = 1;
-    if (g->mgr) IMFDXGIDeviceManager_LockDevice(g->mgr, g->mgrToken, &dh, TRUE);
+    if (mv && SUCCEEDED(mv->OpenDeviceHandle(g->mgr, &dh))) {
+        if (SUCCEEDED(mv->LockDevice(g->mgr, dh, NULL, TRUE))) locked = TRUE;
+        else { mv->CloseDeviceHandle(g->mgr, dh); dh = NULL; }
+    }
     ID3D11DeviceContext_CopySubresourceRegion(g->ctx, (ID3D11Resource *)g->cmpTex, 0, 0, 0, 0, (ID3D11Resource *)g->full, 0, &box);
     if (SUCCEEDED(ID3D11DeviceContext_Map(g->ctx, (ID3D11Resource *)g->cmpTex, 0, D3D11_MAP_READ, 0, &ms))) {
         pitch = (UINT)ms.RowPitch;
@@ -602,7 +619,8 @@ static BOOL gpu_content_diff(GPUCAP *g)
         g->verr++;
         diff = TRUE;
     }
-    if (g->mgr) IMFDXGIDeviceManager_UnlockDevice(g->mgr, g->mgrToken, FALSE);
+    if (locked) mv->UnlockDevice(g->mgr, dh, FALSE);
+    if (dh) mv->CloseDeviceHandle(g->mgr, dh);
     return diff;
 }
 
