@@ -475,13 +475,13 @@ COLORREF text_for(COLORREF bg)
 COLORREF frame_color(void)
 {
     return g_picking ? RGB(0, 120, 215)
-         : g_rec     ? (rc.paused ? RGB(230, 140, 0) : RGB(200, 30, 30))
+         : g_rec     ? (rec_paused() ? RGB(230, 140, 0) : RGB(200, 30, 30))
                      : (COLORREF)g_cfg.colFrame;
 }
 
 COLORREF title_color(void)
 {
     return g_picking ? RGB(0, 120, 215)
-         : g_rec     ? (rc.paused ? RGB(230, 140, 0) : RGB(200, 30, 30))
+         : g_rec     ? (rec_paused() ? RGB(230, 140, 0) : RGB(200, 30, 30))
                      : (COLORREF)g_cfg.colTitle;
 }
