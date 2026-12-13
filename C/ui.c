@@ -566,20 +566,20 @@ static BOOL bar_shows(int id)
 {
     switch (id) {
     case ID_SHOT: case ID_REC: case ID_PICK: return TRUE;
-    case ID_PAUSE: return g_rec;
+    case ID_PAUSE: return FALSE;
     default: return g_barExpanded;
     }
 }
 
-static int bar_w(BOOL expanded, BOOL rec)
+static int bar_w(BOOL expanded)
 {
-    int n = 3 + (rec ? 1 : 0) + (expanded ? 4 : 0);
+    int n = 3 + (expanded ? 4 : 0);
     int w = S(10) + n * S(28) + (n - 1) * S(3) + S(6);
     if (expanded) w += S(3) + S(8) + S(6) + S(200);
     return w;
 }
 
-int bar_width(void) { return bar_w(TRUE, FALSE); }
+int bar_width(void) { return bar_w(TRUE); }
 
 void layout_bar(HWND h)
 {
@@ -606,7 +606,7 @@ void layout_bar(HWND h)
 
 void bar_apply(void)
 {
-    RECT r; int w = bar_w(g_barExpanded, g_rec);
+    RECT r; int w = bar_w(g_barExpanded);
     if (!g_main) return;
     GetWindowRect(g_main, &r);
     if (r.right - r.left != w || r.bottom - r.top != BAR_H)
