@@ -543,6 +543,7 @@ void rec_start(void)
         }
     }
     s->fps = g_cfg.fps; s->cursor = g_cfg.cursor; s->vfr = g_cfg.vfr; s->clicks = g_cfg.clicks;
+    s->forceFrame = g_cfg.forceFrame;
 
     if (g_recGen != myGen) { free(s); return; }   /* abandonné avant toute ressource */
     if (!s->aonly && g_cfg.gpu) {

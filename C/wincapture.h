@@ -80,7 +80,7 @@ enum {
     IDM_SIZE_ADD = 490, IDM_SIZE_EDIT,
     IDM_SIZE0 = 500,
     ID_COMBO0 = 100, ID_CHK_AUDIO = 150, ID_CHK_CURSOR = 151, ID_CHK_VFR = 152, ID_CHK_GPU = 153,
-    ID_CHK_MIC = 154, ID_CHK_CLIP = 155, ID_CHK_CLICKS = 157,
+    ID_CHK_MIC = 154, ID_CHK_CLIP = 155, ID_CHK_CLICKS = 157, ID_CHK_FORCE = 159,
     ID_BTN_DIR = 160, ID_TXT_DIR,
     ID_HK_SHOT = 170, ID_HK_REC, ID_HK_FULL, ID_HK_PAUSE, ID_HK_AONLY,
     ID_COL_FRAME = 180, ID_COL_TITLE, ID_EDT_NAME = 185,
@@ -121,6 +121,7 @@ typedef struct {
     int hkPause;  /* raccourci global « pause / reprendre » */
     int container; /* 0 = MP4, 1 = MPEG-PS (default) */
     int hkAonly;  /* raccourci global « enregistrer le son seul », 0 = aucun */
+    int forceFrame; /* 1 = forcer une frame périodique même sans changement (VFR) */
 } CFG;
 
 #define MAXS 24
@@ -156,7 +157,7 @@ typedef struct {
     DWORD vidx, aidx;
     BOOL hasAudio;
     int w, h, fps;
-    BOOL cursor, vfr, gpu, clicks, aonly;
+    BOOL cursor, vfr, gpu, clicks, aonly, forceFrame;
     HANDLE vth, ath, stopEv;
     LARGE_INTEGER freq, t0;
     volatile BOOL paused;
@@ -266,6 +267,7 @@ typedef struct {
     X(S_CHK_AUDIO, L"Record system audio", L"Enregistrer l’audio du système", L"Grabar el audio del sistema", L"Systemton aufnehmen") \
     X(S_CHK_CURSOR, L"Capture the mouse cursor", L"Capturer le curseur de la souris", L"Capturar el cursor del ratón", L"Mauszeiger aufnehmen") \
     X(S_CHK_VFR, L"Variable frame rate (skip duplicates)", L"Images variables (ignore les doublons)", L"Fotogramas variables (omite duplicados)", L"Variable Bildrate (Duplikate überspringen)") \
+    X(S_CHK_FORCE, L"Force a frame periodically (VFR)", L"Forcer une frame périodiquement (VFR)", L"Forzar un fotograma periódicamente (VFR)", L"Frame periodisch erzwingen (VFR)") \
     X(S_HK_LBL_IMG, L"Image shortcut", L"Raccourci image", L"Atajo de imagen", L"Kürzel Bild") \
     X(S_HK_LBL_VID, L"Video shortcut", L"Raccourci vidéo", L"Atajo de vídeo", L"Kürzel Video") \
     X(S_COL_FRAME, L"Frame color", L"Couleur du cadre", L"Color del marco", L"Rahmenfarbe") \
