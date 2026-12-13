@@ -278,16 +278,6 @@ static void vfr_flush(REC *s, IMFSample **pend, UINT64 *pendTs, UINT64 dur)
     *pend = NULL;
 }
 
-static BOOL frame_changed(const BYTE *a, const BYTE *b, DWORD size)
-{
-    const DWORD *x = (const DWORD *)a, *y = (const DWORD *)b;
-    DWORD n = size / 4, stride = n / 32, i;
-    if (!stride) stride = 1;
-    for (i = 0; i < n; i += stride)
-        if (x[i] != y[i]) return TRUE;
-    return memcmp(a, b, size) != 0;
-}
-
 static IMFSample *make_video_sample(const void *bits, DWORD size, UINT64 ts, UINT64 dur)
 {
     IMFMediaBuffer *b = NULL; IMFSample *s = NULL; BYTE *d = NULL;
@@ -339,7 +329,7 @@ DWORD WINAPI video_thread(LPVOID p)
             if (ss->clicks) draw_click_rings_gdi(ss, g.dc, rr.left, rr.top, now);
         }
 
-        if (!vfr || !pend || now - pendTs >= 10000000ULL || click_any_active(ss, now) || frame_changed(last, g.bits, size)) {
+        if (!vfr || !pend || now - pendTs >= 10000000ULL || click_any_active(ss, now) || memcmp(last, g.bits, size) != 0) {
             IMFSample *sp = make_video_sample(g.bits, size, now, dur);
             if (sp) {
                 vfr_commit(ss, &pend, &pendTs, sp, now, vfr);
