@@ -366,19 +366,6 @@ typedef struct {
     BOOL    (STDMETHODCALLTYPE *GetMultithreadProtected)(void *);
 } MTVTBL;
 
-/* IMFDXGIDeviceManager : déclarée à la main (pas de fonctions inline MinGW) */
-typedef struct {
-    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *, REFIID, void **);
-    ULONG   (STDMETHODCALLTYPE *AddRef)(void *);
-    ULONG   (STDMETHODCALLTYPE *Release)(void *);
-    HRESULT (STDMETHODCALLTYPE *ResetDevice)(void *, void *, DWORD);
-    HRESULT (STDMETHODCALLTYPE *OpenDeviceHandle)(void *, HANDLE *);
-    HRESULT (STDMETHODCALLTYPE *CloseDeviceHandle)(void *, HANDLE);
-    HRESULT (STDMETHODCALLTYPE *LockDevice)(void *, HANDLE, void **, BOOL);
-    HRESULT (STDMETHODCALLTYPE *UnlockDevice)(void *, HANDLE, BOOL);
-    HRESULT (STDMETHODCALLTYPE *GetVideoService)(void *, HANDLE, REFIID, void **);
-} MGRVTBL;
-
 /* Le contexte GPU (GPUCAP) est déclaré dans wincapture.h : il vit dans la
  * session REC de l'enregistrement en cours, pas dans un global. */
 static const WCHAR *g_gpuStage = L"init";
@@ -393,11 +380,11 @@ void gpu_free(REC *s)
     GPUCAP *g = &s->gc;
     if (g->alloc) { IMFVideoSampleAllocatorEx_UninitializeSampleAllocator(g->alloc); REL(g->alloc); }
     REL(g->vDesk); REL(g->vComp);
-    REL(g->full); REL(g->desk); REL(g->comp); REL(g->stage); REL(g->cmpTex);
+    REL(g->full); REL(g->desk); REL(g->comp); REL(g->stage);
     REL(g->vp); REL(g->venum); REL(g->vctx); REL(g->vdev);
     REL(g->dupl); REL(g->out1);
     REL(g->mgr); REL(g->ctx); REL(g->dev);
-    free(g->meta); free(g->shape); free(g->cbgra); free(g->cmode); free(g->scratch); free(g->cmpBits);
+    free(g->meta); free(g->shape); free(g->cbgra); free(g->cmode); free(g->scratch);
     ZeroMemory(g, sizeof *g);
 }
 
@@ -586,44 +573,6 @@ static BOOL gpu_region_dirty(GPUCAP *g, const DXGI_OUTDUPL_FRAME_INFO *fi)
     return FALSE;
 }
 
-static BOOL gpu_content_diff(GPUCAP *g)
-{
-    D3D11_BOX box; D3D11_MAPPED_SUBRESOURCE ms;
-    UINT y, pitch; BOOL diff, locked = FALSE; HANDLE dh = NULL;
-    MGRVTBL *mv = g->mgr ? *(MGRVTBL **)g->mgr : NULL;
-    if (!g->cmpTex && !gpu_tex(g, &g->cmpTex, g->w, g->h, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ)) { g->cmpTex = NULL; g->verr++; return TRUE; }
-    box.left = (UINT)g->rx; box.top = (UINT)g->ry; box.front = 0;
-    box.right = (UINT)(g->rx + g->w); box.bottom = (UINT)(g->ry + g->h); box.back = 1;
-    if (mv && SUCCEEDED(mv->OpenDeviceHandle(g->mgr, &dh))) {
-        if (SUCCEEDED(mv->LockDevice(g->mgr, dh, NULL, TRUE))) locked = TRUE;
-        else { mv->CloseDeviceHandle(g->mgr, dh); dh = NULL; }
-    }
-    ID3D11DeviceContext_CopySubresourceRegion(g->ctx, (ID3D11Resource *)g->cmpTex, 0, 0, 0, 0, (ID3D11Resource *)g->full, 0, &box);
-    if (SUCCEEDED(ID3D11DeviceContext_Map(g->ctx, (ID3D11Resource *)g->cmpTex, 0, D3D11_MAP_READ, 0, &ms))) {
-        pitch = (UINT)ms.RowPitch;
-        diff = !g->cmpHave;
-        if (!diff)
-            for (y = 0; y < (UINT)g->h && !diff; y++)
-                if (memcmp((BYTE *)ms.pData + (size_t)y * pitch, g->cmpBits + (size_t)y * g->cmpPitch, (size_t)g->w * 4) != 0) diff = TRUE;
-        if (diff) {
-            if (!g->cmpBits) g->cmpBits = (BYTE *)malloc((size_t)g->w * g->h * 4);
-            if (g->cmpBits) {
-                for (y = 0; y < (UINT)g->h; y++)
-                    memcpy(g->cmpBits + (size_t)y * pitch, (BYTE *)ms.pData + (size_t)y * pitch, (size_t)g->w * 4);
-                g->cmpPitch = pitch;
-                g->cmpHave = TRUE;
-            }
-        }
-        ID3D11DeviceContext_Unmap(g->ctx, (ID3D11Resource *)g->cmpTex, 0);
-    } else {
-        g->verr++;
-        diff = TRUE;
-    }
-    if (locked) mv->UnlockDevice(g->mgr, dh, FALSE);
-    if (dh) mv->CloseDeviceHandle(g->mgr, dh);
-    return diff;
-}
-
 static void gpu_build_cursor(GPUCAP *g, const DXGI_OUTDUPL_POINTER_SHAPE_INFO *si, const BYTE *src)
 {
     int w = (int)si->Width, h = (int)si->Height, x, y;
@@ -688,7 +637,7 @@ static void gpu_on_frame(GPUCAP *g, const DXGI_OUTDUPL_FRAME_INFO *fi, IDXGIReso
             if (g->shape && SUCCEEDED(IDXGIOutputDuplication_GetFramePointerShape(g->dupl, g->shapeCap, g->shape, &need, &si)))
                 gpu_build_cursor(g, &si, g->shape);
         }
-        if (changed && (was || gpu_cursor_in_region(g))) { *dirty = TRUE; g->ptrDirty = TRUE; }
+        if (changed && (was || gpu_cursor_in_region(g))) *dirty = TRUE;
     }
 }
 
@@ -828,7 +777,7 @@ DWORD WINAPI video_thread_gpu(LPVOID p)
     REC *ss = (REC *)p;
     GPUCAP *g = &ss->gc;
     UINT64 dur = 10000000ULL / ss->fps, next = 0, pendTs = 0;
-    BOOL dirty = TRUE, vfr = ss->vfr, wasPaused = FALSE, force;
+    BOOL dirty = TRUE, vfr = ss->vfr, wasPaused = FALSE;
     IMFSample *pend = NULL;
     int lrx = -1, lry = -1;
 
@@ -866,17 +815,10 @@ DWORD WINAPI video_thread_gpu(LPVOID p)
 
         gpu_update_region(g);
         if (g->rx != lrx || g->ry != lry) { lrx = g->rx; lry = g->ry; dirty = TRUE; }
-        force = click_any_active(ss, now) || g->ptrDirty;
-        g->ptrDirty = FALSE;
-        if (force) dirty = TRUE;
+        if (click_any_active(ss, now)) dirty = TRUE;
         if (!g->haveImage) continue;
 
-        if (vfr && pend && now - pendTs < 10000000ULL && !force) {
-            if (!dirty) continue;
-            if (!gpu_content_diff(g)) { ss->vsame++; dirty = FALSE; continue; }
-            ss->vchg++;
-        }
-        {
+        if (!vfr || !pend || dirty || now - pendTs >= 10000000ULL) {
             IMFSample *sp = gpu_frame(ss, g, ss->cursor, now);
             if (sp) {
                 IMFSample_SetSampleTime(sp, (LONGLONG)now);

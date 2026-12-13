@@ -642,7 +642,7 @@ static void rec_stats_balloon(REC *s)
     WCHAR msg[256];
     UINT64 dur = now100_s(s) / 10000000ULL;
     swprintf_s(msg, ARRAYSIZE(msg), T(S_VSTAT_M), s->vframes, dur,
-               T(s->vfr ? S_VFR_ON : S_VFR_OFF), s->vchg, s->vsame, s->gc.verr);
+               T(s->vfr ? S_VFR_ON : S_VFR_OFF));
     balloon(T(S_VSTAT_T), msg);
 }
 
