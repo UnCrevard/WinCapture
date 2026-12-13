@@ -637,11 +637,22 @@ static void rec_teardown(REC *s)
     s->clean = TRUE;
 }
 
+static void rec_stats_balloon(REC *s)
+{
+    WCHAR msg[256];
+    UINT64 dur = now100_s(s) / 10000000ULL;
+    swprintf_s(msg, ARRAYSIZE(msg), T(S_VSTAT_M), s->vframes, dur,
+               T(s->vfr ? S_VFR_ON : S_VFR_OFF), s->vchg, s->vsame, s->gc.verr);
+    balloon(T(S_VSTAT_T), msg);
+}
+
 static void rec_finish(REC *s)
 {
     rec_teardown(s);
-    if (s->clean)
+    if (s->clean) {
+        rec_stats_balloon(s);
         wcsncpy_s(g_lastFile, ARRAYSIZE(g_lastFile), s->path, _TRUNCATE);
+    }
     InterlockedExchange(&g_stopping, 0);
     if (g_stopDone) SetEvent(g_stopDone);
     PostMessageW(g_main, WM_RECREADY, 0, 0);
