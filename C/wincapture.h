@@ -415,6 +415,7 @@ HRESULT sink_open(const WCHAR *path, int w, int h, BOOL gpuMode);
 void rec_start(void);
 void rec_stop(void);
 void rec_stop_wait(void);
+BOOL rec_busy(void);
 void rec_pause_toggle(void);
 void toggle_rec(void);
 

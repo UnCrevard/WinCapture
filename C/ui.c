@@ -531,7 +531,7 @@ void ui_repaint(void)
 
 void ui_update(void)
 {
-    SetDlgItemTextW(g_main, ID_REC, g_rec ? L"■ Stop" : L"● Rec");
+    SetDlgItemTextW(g_main, ID_REC, g_rec ? L"■ Stop" : (rec_busy() ? L"…" : L"● Rec"));
     tray_set(g_rec ? g_icoRec : g_icoIdle, g_rec ? T(S_STATUS_REC) : T(S_STATUS_READY));
     SendMessageW(g_main, WM_SETICON, ICON_SMALL, (LPARAM)(g_rec ? g_icoRec : g_icoIdle));
     if (g_rec) SetTimer(g_main, TIMER_UI, 500, NULL); else KillTimer(g_main, TIMER_UI);
