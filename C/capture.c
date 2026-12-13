@@ -255,13 +255,11 @@ static void vfr_commit(REC *s, IMFSample **pend, UINT64 *pendTs, IMFSample *sp, 
         if (*pend) {
             IMFSample_SetSampleDuration(*pend, (LONGLONG)(now - *pendTs));
             IMFSinkWriter_WriteSample(s->sw, s->vidx, *pend);
-            s->vframes++;
             REL(*pend);
         }
         *pend = sp; *pendTs = now;
     } else {
         IMFSinkWriter_WriteSample(s->sw, s->vidx, sp);
-        s->vframes++;
         REL(sp);
     }
 }
@@ -273,7 +271,6 @@ static void vfr_flush(REC *s, IMFSample **pend, UINT64 *pendTs, UINT64 dur)
     end = now100_s(s);
     IMFSample_SetSampleDuration(*pend, (LONGLONG)(end > *pendTs + dur ? end - *pendTs : dur));
     IMFSinkWriter_WriteSample(s->sw, s->vidx, *pend);
-    s->vframes++;
     REL(*pend);
     *pend = NULL;
 }
