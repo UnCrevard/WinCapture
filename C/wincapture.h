@@ -80,9 +80,9 @@ enum {
     IDM_SIZE_ADD = 490, IDM_SIZE_EDIT,
     IDM_SIZE0 = 500,
     ID_COMBO0 = 100, ID_CHK_AUDIO = 150, ID_CHK_CURSOR = 151, ID_CHK_VFR = 152, ID_CHK_GPU = 153,
-    ID_CHK_MIC = 154, ID_CHK_CLIP = 155, ID_CHK_CLICKS = 157, ID_CHK_AONLY = 158,
+    ID_CHK_MIC = 154, ID_CHK_CLIP = 155, ID_CHK_CLICKS = 157, ID_CHK_FORCE = 159,
     ID_BTN_DIR = 160, ID_TXT_DIR,
-    ID_HK_SHOT = 170, ID_HK_REC, ID_HK_FULL, ID_HK_PAUSE,
+    ID_HK_SHOT = 170, ID_HK_REC, ID_HK_FULL, ID_HK_PAUSE, ID_HK_AONLY,
     ID_COL_FRAME = 180, ID_COL_TITLE, ID_EDT_NAME = 185,
     ID_TRK_TRANSP = 190, ID_TXT_TRANSP, ID_CMB_LANG = 195, ID_CMB_DELAY = 196,
     ID_CMB_RC = 320, ID_EDT_QPI, ID_EDT_QPP, ID_EDT_QPB, ID_UD_QPI, ID_UD_QPP, ID_UD_QPB, ID_CMB_RSND,
@@ -90,7 +90,7 @@ enum {
     ID_SZ_LIST = 300, ID_SZ_NAME, ID_SZ_W, ID_SZ_H, ID_SZ_CUR, ID_SZ_ADD, ID_SZ_SET,
     ID_SZ_DEL, ID_SZ_UP, ID_SZ_DOWN, ID_SZ_APPLY, ID_SZ_RESET,
     ID_SZ_X, ID_SZ_Y, ID_SZ_USEPOS,
-    HK_SHOT = 1, HK_REC = 2, HK_ESC = 3, HK_FULL = 4, HK_PAUSE = 5,
+    HK_SHOT = 1, HK_REC = 2, HK_ESC = 3, HK_FULL = 4, HK_PAUSE = 5, HK_AONLY = 6,
     TIMER_UI = 1, TIMER_PICK = 2, TIMER_HOVER = 3, TIMER_COUNTDOWN = 4, TIMER_STARTWD = 5
 };
 
@@ -120,7 +120,8 @@ typedef struct {
     int clicks;   /* 1 = halo visuel sur les clics souris en vidéo */
     int hkPause;  /* raccourci global « pause / reprendre » */
     int container; /* 0 = MP4, 1 = MPEG-PS (default) */
-    int aonly;    /* 1 = enregistrer le son seul, sans vidéo */
+    int hkAonly;  /* raccourci global « enregistrer le son seul », 0 = aucun */
+    int forceFrame; /* 1 = forcer une frame périodique même sans changement (VFR) */
 } CFG;
 
 #define MAXS 24
@@ -156,7 +157,7 @@ typedef struct {
     DWORD vidx, aidx;
     BOOL hasAudio;
     int w, h, fps;
-    BOOL cursor, vfr, gpu, clicks, aonly;
+    BOOL cursor, vfr, gpu, clicks, aonly, forceFrame;
     HANDLE vth, ath, stopEv;
     LARGE_INTEGER freq, t0;
     volatile BOOL paused;
@@ -266,6 +267,7 @@ typedef struct {
     X(S_CHK_AUDIO, L"Record system audio", L"Enregistrer l’audio du système", L"Grabar el audio del sistema", L"Systemton aufnehmen") \
     X(S_CHK_CURSOR, L"Capture the mouse cursor", L"Capturer le curseur de la souris", L"Capturar el cursor del ratón", L"Mauszeiger aufnehmen") \
     X(S_CHK_VFR, L"Variable frame rate (skip duplicates)", L"Images variables (ignore les doublons)", L"Fotogramas variables (omite duplicados)", L"Variable Bildrate (Duplikate überspringen)") \
+    X(S_CHK_FORCE, L"Force a frame periodically (VFR)", L"Forcer une frame périodiquement (VFR)", L"Forzar un fotograma periódicamente (VFR)", L"Frame periodisch erzwingen (VFR)") \
     X(S_HK_LBL_IMG, L"Image shortcut", L"Raccourci image", L"Atajo de imagen", L"Kürzel Bild") \
     X(S_HK_LBL_VID, L"Video shortcut", L"Raccourci vidéo", L"Atajo de vídeo", L"Kürzel Video") \
     X(S_COL_FRAME, L"Frame color", L"Couleur du cadre", L"Color del marco", L"Rahmenfarbe") \
@@ -310,7 +312,6 @@ typedef struct {
     X(S_TIP_PAUSE, L"Pause recording", L"Mettre l’enregistrement en pause", L"Pausar la grabación", L"Aufnahme pausieren") \
     X(S_TIP_RESUME, L"Resume recording", L"Reprendre l’enregistrement", L"Reanudar la grabación", L"Aufnahme fortsetzen") \
     X(S_CHK_MIC, L"Also record microphone", L"Enregistrer aussi le microphone", L"Grabar también el micrófono", L"Auch Mikrofon aufnehmen") \
-    X(S_CHK_AONLY, L"Audio only (no video)", L"Audio seul (sans vidéo)", L"Solo audio (sin vídeo)", L"Nur Audio (ohne Video)") \
     X(S_AONLY_AUD_T, L"Audio only", L"Audio seul", L"Solo audio", L"Nur Audio") \
     X(S_AONLY_AUD_M, L"Enable system audio or microphone to record audio only.", L"Activez l’audio système ou le micro pour enregistrer le son seul.", L"Active el audio del sistema o el micrófono para grabar solo sonido.", L"Aktivieren Sie Systemaudio oder Mikrofon, um nur Ton aufzunehmen.") \
     X(S_CHK_CLIP, L"Copy screenshot to clipboard", L"Copier l’image dans le presse-papiers", L"Copiar imagen al portapapeles", L"Bild in Zwischenablage kopieren") \
@@ -322,6 +323,8 @@ typedef struct {
     X(S_DLY_10, L"10 s", L"10 s", L"10 s", L"10 s") \
     X(S_HK_LBL_PAUSE, L"Pause shortcut", L"Raccourci pause", L"Atajo de pausa", L"Kürzel Pause") \
     X(S_HK_PAUSE, L"The “pause” shortcut is already used by another application.", L"Le raccourci « pause » est déjà utilisé par une autre application.", L"El atajo de «pausa» ya está en uso por otra aplicación.", L"Das Tastenkürzel „Pause“ wird bereits von einer anderen Anwendung verwendet.") \
+    X(S_HK_LBL_AONLY, L"Audio-only shortcut", L"Raccourci audio seul", L"Atajo de solo audio", L"Nur-Audio-Kürzel") \
+    X(S_HK_AONLY, L"The “audio only” shortcut is already used by another application.", L"Le raccourci « audio seul » est déjà utilisé par une autre application.", L"El atajo de «solo audio» ya está en uso por otra aplicación.", L"Das Tastenkürzel „Nur Audio“ wird bereits von einer anderen Anwendung verwendet.") \
     X(S_MENU_PAUSE, L"Pause recording\t%s", L"Mettre en pause\t%s", L"Pausar grabación\t%s", L"Aufnahme pausieren\t%s") \
     X(S_MENU_RESUME, L"Resume recording\t%s", L"Reprendre l’enregistrement\t%s", L"Reanudar grabación\t%s", L"Aufnahme fortsetzen\t%s") \
     X(S_MENU_OPENDIR, L"Open captures folder", L"Ouvrir le dossier des captures", L"Abrir carpeta de capturas", L"Aufnahmeordner öffnen") \
@@ -455,6 +458,7 @@ void rec_stop_wait(void);
 BOOL rec_busy(void);
 void rec_pause_toggle(void);
 void toggle_rec(void);
+void toggle_rec_audio(void);
 
 /* ui.c */
 void icons_init(void);

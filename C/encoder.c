@@ -470,6 +470,10 @@ static void apply_vfr_rc(REC *s)
     vt->Release(ca);
 }
 
+/* Démarrage demandé : 1 = le prochain rec_start() enregistre le son seul.
+ * Posé après réservation de g_starting, consommé par rec_start. */
+static int g_aonlyNext;
+
 HRESULT sink_open(REC *s, const WCHAR *path, int w, int h, BOOL gpuMode, void *d3dMgr)
 {
     IMFAttributes *at = NULL; IMFMediaType *t = NULL; HRESULT hr;
@@ -524,7 +528,7 @@ void rec_start(void)
     }
     s = (REC *)calloc(1, sizeof(REC));
     if (!s) { PostMessageW(g_main, WM_RECFAIL, 0, 0); return; }
-    s->aonly = g_cfg.aonly;
+    s->aonly = g_aonlyNext; g_aonlyNext = 0;
 
     if (s->aonly) {
         w = h = 0;
@@ -539,6 +543,7 @@ void rec_start(void)
         }
     }
     s->fps = g_cfg.fps; s->cursor = g_cfg.cursor; s->vfr = g_cfg.vfr; s->clicks = g_cfg.clicks;
+    s->forceFrame = g_cfg.forceFrame;
 
     if (g_recGen != myGen) { free(s); return; }   /* abandonné avant toute ressource */
     if (!s->aonly && g_cfg.gpu) {
@@ -756,18 +761,21 @@ static DWORD WINAPI rec_start_thread(LPVOID unused)
     return 0;
 }
 
-void toggle_rec(void)
+static void toggle_rec_impl(BOOL aonly)
 {
     RECT r; int w, h; HANDLE th;
     if (g_rec) { rec_stop(); return; }
     if (g_stopping || g_starting) return;
-    get_region(&r);
-    w = (r.right - r.left) & ~1; h = (r.bottom - r.top) & ~1;
-    if (w < 128 || h < 72) {
-        MessageBoxW(g_main, T(S_TOO_SMALL), T(S_APP), MB_ICONWARNING);
-        return;
+    if (!aonly) {
+        get_region(&r);
+        w = (r.right - r.left) & ~1; h = (r.bottom - r.top) & ~1;
+        if (w < 128 || h < 72) {
+            MessageBoxW(g_main, T(S_TOO_SMALL), T(S_APP), MB_ICONWARNING);
+            return;
+        }
     }
     if (InterlockedCompareExchange(&g_starting, 1, 0)) return;
+    g_aonlyNext = aonly ? 1 : 0;
     InterlockedExchange(&g_stopReq, 0);
     rec_init();
     th = CreateThread(NULL, 0, rec_start_thread, NULL, 0, NULL);
@@ -780,6 +788,9 @@ void toggle_rec(void)
     }
     ui_update();
 }
+
+void toggle_rec(void)       { toggle_rec_impl(FALSE); }
+void toggle_rec_audio(void) { toggle_rec_impl(TRUE); }
 
 BOOL rec_busy(void)
 {
