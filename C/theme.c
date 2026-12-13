@@ -112,33 +112,19 @@ static LRESULT CALLBACK InputBoxProc(HWND h, UINT m, WPARAM w, LPARAM l)
     GetClassNameW(h, cls, ARRAYSIZE(cls));
 
     if (!_wcsicmp(cls, L"msctls_hotkey32")) {
-        if ((m == WM_MBUTTONDOWN || m == WM_MBUTTONDBLCLK ||
-             m == WM_XBUTTONDOWN || m == WM_XBUTTONDBLCLK ||
-             m == WM_LBUTTONDOWN || m == WM_LBUTTONDBLCLK ||
-             m == WM_RBUTTONDOWN || m == WM_RBUTTONDBLCLK) && IsWindowEnabled(h)) {
+        if ((m == WM_XBUTTONDOWN || m == WM_XBUTTONDBLCLK) && IsWindowEnabled(h)) {
             BYTE mods = hk_current_mods(w), vk = 0;
-            BOOL isX = (m == WM_XBUTTONDOWN || m == WM_XBUTTONDBLCLK);
-            if (m == WM_MBUTTONDOWN || m == WM_MBUTTONDBLCLK) {
-                vk = VK_MBUTTON;
-            } else if (isX) {
-                WORD xb = GET_XBUTTON_WPARAM(w);
-                if (xb == XBUTTON1) vk = VK_XBUTTON1;
-                else if (xb == XBUTTON2) vk = VK_XBUTTON2;
-            } else if (m == WM_LBUTTONDOWN || m == WM_LBUTTONDBLCLK) {
-                if (mods) vk = VK_LBUTTON;
-            } else {
-                if (mods) vk = VK_RBUTTON;
-                else { SetFocus(h); return 0; }
-            }
+            WORD xb = GET_XBUTTON_WPARAM(w);
+            if (xb == XBUTTON1) vk = VK_XBUTTON1;
+            else if (xb == XBUTTON2) vk = VK_XBUTTON2;
             if (vk) {
                 hk_set_mouse(h, orig, vk, mods, TRUE);
-                return isX ? TRUE : 0;
+                return TRUE;
             }
         }
-        if (m == WM_LBUTTONUP || m == WM_MBUTTONUP || m == WM_RBUTTONUP || m == WM_XBUTTONUP) {
+        if (m == WM_XBUTTONUP) {
             RemovePropW(h, L"WCMouseBtn");
-            if (m == WM_XBUTTONUP) return TRUE;
-            if (m == WM_MBUTTONUP || m == WM_RBUTTONUP) return 0;
+            return TRUE;
         }
         if (m == WM_KILLFOCUS) {
             RemovePropW(h, L"WCMouseMods");
