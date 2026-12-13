@@ -15,9 +15,9 @@ static const GUID MY_IID_IShellItem       = { 0x43826D1E, 0xE718, 0x42EE, { 0xBC
 /* ------------------------------------------------------------------ */
 /* Icônes PNG (ressources/fichiers) + icônes vectorielles GDI          */
 /* ------------------------------------------------------------------ */
-enum { ICO_SHUTTER, ICO_TARGET, ICO_GEAR, ICO_N };
-static const int g_icoResId[ICO_N] = { IDR_ICO_SHUTTER, IDR_ICO_TARGET, IDR_ICO_GEAR };
-static const WCHAR *const g_icoFile[ICO_N] = { L"ico_shutter.png", L"ico_target.png", L"ico_gear.png" };
+enum { ICO_SHUTTER, ICO_TARGET, ICO_GEAR, ICO_CAMERA, ICO_SPEAKER, ICO_N };
+static const int g_icoResId[ICO_N] = { IDR_ICO_SHUTTER, IDR_ICO_TARGET, IDR_ICO_GEAR, IDR_ICO_CAMERA, IDR_ICO_SPEAKER };
+static const WCHAR *const g_icoFile[ICO_N] = { L"ico_shutter.png", L"ico_target.png", L"ico_gear.png", L"ico_camera.png", L"ico_speaker.png" };
 static unsigned char *g_icoMask[ICO_N];
 static int g_icoPx;
 
@@ -177,9 +177,13 @@ static void draw_icon(HDC dc, const RECT *br, int id, COLORREF fg, COLORREF bg, 
         HGDIOBJ op = SelectObject(dc, pen), ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
         if (r < 4) r = 4;
         if (id == ID_REC) {
-            SelectObject(dc, solid);
-            if (rec) Rectangle(dc, cx - r * 3 / 4, cy - r * 3 / 4, cx + r * 3 / 4 + 1, cy + r * 3 / 4 + 1);
-            else     Ellipse(dc, cx - r * 4 / 5, cy - r * 4 / 5, cx + r * 4 / 5 + 1, cy + r * 4 / 5 + 1);
+            if (rec) {
+                int ico = rec_aonly() ? ICO_SPEAKER : ICO_CAMERA;
+                draw_mask(dc, cx, cy, g_icoMask[ico], g_icoPx, col, bg);
+            } else {
+                SelectObject(dc, solid);
+                Ellipse(dc, cx - r * 4 / 5, cy - r * 4 / 5, cx + r * 4 / 5 + 1, cy + r * 4 / 5 + 1);
+            }
         } else if (id == ID_PAUSE) {
             SelectObject(dc, solid);
             if (rec_paused()) {
@@ -588,8 +592,7 @@ static BOOL bar_shows(int id)
 static int bar_w(BOOL expanded)
 {
     int n = 3 + (expanded ? 4 : 0);
-    int rw = g_rec ? S(60) - S(28) : 0;
-    int w = S(10) + n * S(28) + rw + (n - 1) * S(3) + S(6);
+    int w = S(10) + n * S(28) + (n - 1) * S(3) + S(6);
     if (expanded) w += S(3) + S(8) + S(6) + S(200);
     return w;
 }
@@ -603,12 +606,10 @@ void layout_bar(HWND h)
     W = c.right;
     for (int i = 0; i < 8; i++) {
         HWND b = GetDlgItem(h, g_barIds[i]);
-        int bw;
         if (!bar_shows(g_barIds[i])) { ShowWindow(b, SW_HIDE); continue; }
-        bw = (g_barIds[i] == ID_REC && g_rec) ? S(60) : S(28);
-        MoveWindow(b, x, y, bw, BTN_H, TRUE);
+        MoveWindow(b, x, y, S(28), BTN_H, TRUE);
         ShowWindow(b, SW_SHOWNA);
-        x += bw + S(3);
+        x += S(28) + S(3);
         if (g_barIds[i] == ID_CFG) x += S(8);
     }
     if (g_barExpanded) {
@@ -1234,16 +1235,7 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l)
         b = CreateSolidBrush(bg);
         FillRect(d->hDC, &d->rcItem, b);
         DeleteObject(b);
-        if (rec) {
-            const WCHAR *lbl = rec_aonly() ? T(S_BTN_AUD) : T(S_BTN_VID);
-            SelectObject(d->hDC, g_font);
-            SetBkMode(d->hDC, TRANSPARENT);
-            SetTextColor(d->hDC, text_for(bg));
-            DrawTextW(d->hDC, lbl, -1, &d->rcItem,
-                      DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-        } else {
-            draw_icon(d->hDC, &d->rcItem, (int)d->CtlID, text_for(bg), bg, rec);
-        }
+        draw_icon(d->hDC, &d->rcItem, (int)d->CtlID, text_for(bg), bg, rec);
         return TRUE;
     }
     case WM_KEYDOWN: {
