@@ -462,7 +462,7 @@ void tray_menu(void)
         swprintf_s(tf, ARRAYSIZE(tf), g_full ? T(S_MENU_FULL_OFF) : T(S_MENU_FULL_ON), hk);
         AppendMenuW(m, MF_STRING | (g_rec ? MF_GRAYED : 0) | (g_full ? MF_CHECKED : 0), IDM_FULL, tf);
     }
-    AppendMenuW(m, MF_STRING | (g_rec || g_full ? MF_GRAYED : 0), IDM_PICK, T(S_MENU_PICK));
+    AppendMenuW(m, MF_STRING | (g_rec ? MF_GRAYED : 0), IDM_PICK, T(S_MENU_PICK));
     AppendMenuW(m, MF_STRING | (g_full ? MF_GRAYED : 0), IDM_BARE, g_frameOn ? T(S_MENU_FRAME_HIDE) : T(S_MENU_FRAME_SHOW));
     AppendMenuW(m, MF_STRING, IDM_SHOWHIDE, g_uiHidden ? T(S_MENU_WIN_SHOW) : T(S_MENU_WIN_HIDE));
     AppendMenuW(m, MF_SEPARATOR, 0, NULL);
@@ -565,7 +565,7 @@ void apply_size(int i)
 static BOOL bar_shows(int id)
 {
     switch (id) {
-    case ID_SHOT: case ID_REC: return TRUE;
+    case ID_SHOT: case ID_REC: case ID_PICK: return TRUE;
     case ID_PAUSE: return g_rec;
     default: return g_barExpanded;
     }
@@ -573,7 +573,7 @@ static BOOL bar_shows(int id)
 
 static int bar_w(BOOL expanded, BOOL rec)
 {
-    int n = 2 + (rec ? 1 : 0) + (expanded ? 5 : 0);
+    int n = 3 + (rec ? 1 : 0) + (expanded ? 4 : 0);
     int w = S(10) + n * S(28) + (n - 1) * S(3) + S(6);
     if (expanded) w += S(3) + S(8) + S(6) + S(200);
     return w;
