@@ -294,9 +294,11 @@ typedef struct {
     X(S_STUCK_STOP_T, L"Recording stopped (forced)", L"Enregistrement arr\u00eat\u00e9 (forc\u00e9)", L"Grabaci\u00f3n detenida (forzada)", L"Aufnahme gestoppt (erzwungen)") \
     X(S_STUCK_STOP_M, L"The encoder did not finish in time; the file may be incomplete.", L"L\u2019encodeur n\u2019a pas termin\u00e9 \u00e0 temps ; le fichier est peut-\u00eatre incomplet.", L"El codificador no termin\u00f3 a tiempo; el archivo puede estar incompleto.", L"Der Encoder hat nicht rechtzeitig beendet; die Datei ist m\u00f6glicherweise unvollst\u00e4ndig.") \
     X(S_VSTAT_T, L"Recording stats", L"Statistiques d\u2019enregistrement", L"Estad\u00edsticas de grabaci\u00f3n", L"Aufnahmestatistik") \
-    X(S_VSTAT_M, L"Video: %I64u frames in %I64u s \u2014 VFR %s", L"Vid\u00e9o : %I64u frames en %I64u s \u2014 VFR %s", L"V\u00eddeo: %I64u fotogramas en %I64u s \u2014 VFR %s", L"Video: %I64u Frames in %I64u s \u2014 VFR %s") \
+    X(S_VSTAT_M, L"Video: %I64u frames in %I64u s \u2014 VFR %s \u2014 %I64u MB", L"Vid\u00e9o : %I64u frames en %I64u s \u2014 VFR %s \u2014 %I64u Mo", L"V\u00eddeo: %I64u fotogramas en %I64u s \u2014 VFR %s \u2014 %I64u MB", L"Video: %I64u Frames in %I64u s \u2014 VFR %s \u2014 %I64u MB") \
     X(S_VFR_ON, L"variable", L"variable", L"variable", L"variabel") \
     X(S_VFR_OFF, L"constant", L"constant", L"constant", L"konstant") \
+    X(S_VFRRC_T, L"VFR quality", L"VFR : qualit\u00e9", L"VFR: calidad", L"VFR: Qualit\u00e4t") \
+    X(S_VFRRC_M, L"VFR on: constant-quality encoding (a CBR target over-sizes sparse frames).", L"VFR actif : encodage \u00e0 qualit\u00e9 constante (le d\u00e9bit cible gonfle les frames espac\u00e9es).", L"VFR activo: codificaci\u00f3n a calidad constante (la tasa objetivo sobredimensiona los fotogramas espaciados).", L"VFR aktiv: Kodierung mit konstanter Qualit\u00e4t (die Ziel-Bitrate bl\u00e4ht vereinzelte Frames auf).") \
     X(S_GPU_FB_M, L"Unavailable here: using the classic method.", L"Indisponible ici : méthode classique utilisée.", L"No disponible aquí: se usa el método clásico.", L"Hier nicht verfügbar: klassische Methode wird verwendet.") \
     X(S_RC_LBL, L"Rate control", L"Contrôle du débit", L"Control de tasa", L"Ratensteuerung") \
     X(S_RC_BR, L"Target bitrate", L"Débit cible", L"Tasa de bits objetivo", L"Ziel-Bitrate") \

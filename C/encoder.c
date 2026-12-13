@@ -442,6 +442,35 @@ static void apply_qp(REC *s)
     vt->Release(ca);
 }
 
+/* Niveau de qualité dérivé du débit configuré (2/4/8/16/32 Mb/s). */
+static ULONG vfr_quality_level(void)
+{
+    switch (g_cfg.vkbps) {
+        case 2:  return 60;
+        case 4:  return 70;
+        case 8:  return 80;
+        case 16: return 88;
+        default: return 95;
+    }
+}
+
+/* VFR actif + débit cible (CBR) : le budget HRD est réparti sur l'écart
+ * temporel entre frames éparses, donc chaque frame émise après une pause
+ * reçoit un budget énorme (débit × écart). On bascule l'encodeur en
+ * qualité constante ; repli : VBR non contraint. */
+static void apply_vfr_rc(REC *s)
+{
+    void *ca = NULL; CAPIVTBL *vt;
+    if (!s->vfr || g_cfg.rcmode == 1) return;
+    if (FAILED(IMFSinkWriter_GetServiceForStream(s->sw, s->vidx, &GUID_NULL, &MY_IID_ICodecAPI, &ca)) || !ca) return;
+    vt = *(CAPIVTBL **)ca;
+    if (capi_u4(ca, &MY_CAPI_RATECONTROL, 3) && capi_u4(ca, &MY_CAPI_QUALITY, vfr_quality_level()))
+        balloon(T(S_VFRRC_T), T(S_VFRRC_M));
+    else
+        capi_u4(ca, &MY_CAPI_RATECONTROL, 2);
+    vt->Release(ca);
+}
+
 HRESULT sink_open(REC *s, const WCHAR *path, int w, int h, BOOL gpuMode, void *d3dMgr)
 {
     IMFAttributes *at = NULL; IMFMediaType *t = NULL; HRESULT hr;
@@ -472,7 +501,7 @@ HRESULT sink_open(REC *s, const WCHAR *path, int w, int h, BOOL gpuMode, void *d
     }
     hr = t ? IMFSinkWriter_SetInputMediaType(s->sw, s->vidx, t, NULL) : E_FAIL;
     REL(t);
-    if (SUCCEEDED(hr)) apply_qp(s);
+    if (SUCCEEDED(hr)) { apply_qp(s); apply_vfr_rc(s); }
     return hr;
 }
 
@@ -640,9 +669,12 @@ static void rec_teardown(REC *s)
 static void rec_stats_balloon(REC *s)
 {
     WCHAR msg[256];
-    UINT64 dur = now100_s(s) / 10000000ULL;
+    UINT64 dur = now100_s(s) / 10000000ULL, sz = 0;
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (GetFileAttributesExW(s->path, GetFileExInfoStandard, &fa))
+        sz = ((ULONGLONG)fa.nFileSizeHigh << 32) | fa.nFileSizeLow;
     swprintf_s(msg, ARRAYSIZE(msg), T(S_VSTAT_M), s->vframes, dur,
-               T(s->vfr ? S_VFR_ON : S_VFR_OFF));
+               T(s->vfr ? S_VFR_ON : S_VFR_OFF), sz / 1048576);
     balloon(T(S_VSTAT_T), msg);
 }
 
