@@ -148,6 +148,7 @@ typedef struct {
     BYTE *shape; UINT shapeCap;
     int cw, ch; BYTE *cbgra, *cmode;
     BYTE *scratch;
+    ID3D11Texture2D *cmpTex; BYTE *cmpBits; UINT cmpPitch; BOOL cmpHave;
 } GPUCAP;
 
 typedef struct {

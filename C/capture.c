@@ -377,11 +377,11 @@ void gpu_free(REC *s)
     GPUCAP *g = &s->gc;
     if (g->alloc) { IMFVideoSampleAllocatorEx_UninitializeSampleAllocator(g->alloc); REL(g->alloc); }
     REL(g->vDesk); REL(g->vComp);
-    REL(g->full); REL(g->desk); REL(g->comp); REL(g->stage);
+    REL(g->full); REL(g->desk); REL(g->comp); REL(g->stage); REL(g->cmpTex);
     REL(g->vp); REL(g->venum); REL(g->vctx); REL(g->vdev);
     REL(g->dupl); REL(g->out1);
     REL(g->mgr); REL(g->ctx); REL(g->dev);
-    free(g->meta); free(g->shape); free(g->cbgra); free(g->cmode); free(g->scratch);
+    free(g->meta); free(g->shape); free(g->cbgra); free(g->cmode); free(g->scratch); free(g->cmpBits);
     ZeroMemory(g, sizeof *g);
 }
 
@@ -546,11 +546,13 @@ static void gpu_update_region(GPUCAP *g)
     g->rx = x; g->ry = y;
 }
 
-static BOOL gpu_region_dirty(GPUCAP *g, const DXGI_OUTDUPL_FRAME_INFO *fi)
+static BOOL gpu_region_dirty(GPUCAP *g, const DXGI_OUTDUPL_FRAME_INFO *fi, DWORD *area)
 {
     UINT n1 = 0, n2 = 0, k;
     RECT reg, t;
     DXGI_OUTDUPL_MOVE_RECT *mr; RECT *dr;
+    BOOL found = FALSE;
+    *area = 0;
     reg.left = g->rx; reg.top = g->ry; reg.right = g->rx + g->w; reg.bottom = g->ry + g->h;
     if (fi->TotalMetadataBufferSize == 0) return TRUE;
     if (fi->TotalMetadataBufferSize > g->metaCap) {
@@ -562,12 +564,45 @@ static BOOL gpu_region_dirty(GPUCAP *g, const DXGI_OUTDUPL_FRAME_INFO *fi)
     mr = (DXGI_OUTDUPL_MOVE_RECT *)g->meta;
     if (FAILED(IDXGIOutputDuplication_GetFrameMoveRects(g->dupl, g->metaCap, mr, &n1))) return TRUE;
     for (k = 0; k < n1 / sizeof(DXGI_OUTDUPL_MOVE_RECT); k++)
-        if (IntersectRect(&t, &reg, &mr[k].DestinationRect)) return TRUE;
+        if (IntersectRect(&t, &reg, &mr[k].DestinationRect)) {
+            found = TRUE;
+            *area += (DWORD)(t.right - t.left) * (DWORD)(t.bottom - t.top);
+        }
     dr = (RECT *)(g->meta + n1);
     if (FAILED(IDXGIOutputDuplication_GetFrameDirtyRects(g->dupl, g->metaCap - n1, dr, &n2))) return TRUE;
     for (k = 0; k < n2 / sizeof(RECT); k++)
-        if (IntersectRect(&t, &reg, &dr[k])) return TRUE;
-    return FALSE;
+        if (IntersectRect(&t, &reg, &dr[k])) {
+            found = TRUE;
+            *area += (DWORD)(t.right - t.left) * (DWORD)(t.bottom - t.top);
+        }
+    return found;
+}
+
+static BOOL gpu_content_diff(GPUCAP *g)
+{
+    D3D11_BOX box; D3D11_MAPPED_SUBRESOURCE ms;
+    UINT y, pitch; BOOL diff;
+    if (!g->cmpTex && !gpu_tex(g, &g->cmpTex, g->w, g->h, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ)) { g->cmpTex = NULL; return TRUE; }
+    box.left = (UINT)g->rx; box.top = (UINT)g->ry; box.front = 0;
+    box.right = (UINT)(g->rx + g->w); box.bottom = (UINT)(g->ry + g->h); box.back = 1;
+    ID3D11DeviceContext_CopySubresourceRegion(g->ctx, (ID3D11Resource *)g->cmpTex, 0, 0, 0, 0, (ID3D11Resource *)g->full, 0, &box);
+    if (FAILED(ID3D11DeviceContext_Map(g->ctx, (ID3D11Resource *)g->cmpTex, 0, D3D11_MAP_READ, 0, &ms))) return TRUE;
+    pitch = (UINT)ms.RowPitch;
+    diff = !g->cmpHave;
+    if (!diff)
+        for (y = 0; y < (UINT)g->h && !diff; y++)
+            if (memcmp((BYTE *)ms.pData + (size_t)y * pitch, g->cmpBits + (size_t)y * g->cmpPitch, (size_t)g->w * 4) != 0) diff = TRUE;
+    if (diff) {
+        if (!g->cmpBits) g->cmpBits = (BYTE *)malloc((size_t)g->w * g->h * 4);
+        if (g->cmpBits) {
+            for (y = 0; y < (UINT)g->h; y++)
+                memcpy(g->cmpBits + (size_t)y * pitch, (BYTE *)ms.pData + (size_t)y * pitch, (size_t)g->w * 4);
+            g->cmpPitch = pitch;
+            g->cmpHave = TRUE;
+        }
+    }
+    ID3D11DeviceContext_Unmap(g->ctx, (ID3D11Resource *)g->cmpTex, 0);
+    return diff;
 }
 
 static void gpu_build_cursor(GPUCAP *g, const DXGI_OUTDUPL_POINTER_SHAPE_INFO *si, const BYTE *src)
@@ -612,7 +647,13 @@ static void gpu_on_frame(GPUCAP *g, const DXGI_OUTDUPL_FRAME_INFO *fi, IDXGIReso
         if (SUCCEEDED(IDXGIResource_QueryInterface(res, &MY_IID_ID3D11Texture2D, (void **)&tex))) {
             ID3D11DeviceContext_CopyResource(g->ctx, (ID3D11Resource *)g->full, (ID3D11Resource *)tex);
             REL(tex);
-            if (!g->haveImage || gpu_region_dirty(g, fi)) *dirty = TRUE;
+            if (!g->haveImage) *dirty = TRUE;
+            else {
+                DWORD area = 0;
+                if (gpu_region_dirty(g, fi, &area) &&
+                    (area >= (DWORD)g->w * (DWORD)g->h / 8 || gpu_content_diff(g)))
+                    *dirty = TRUE;
+            }
             g->haveImage = TRUE;
         }
     }
