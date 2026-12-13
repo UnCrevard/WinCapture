@@ -251,8 +251,6 @@ typedef struct {
     X(S_TIP_PICK, L"Target a window or an area", L"Cibler une fenêtre ou une zone", L"Seleccionar una ventana o un área", L"Fenster oder Bereich auswählen") \
     X(S_TIP_CFG, L"Settings (encoding, sound, folders…)", L"Réglages (encodage, son, dossiers…)", L"Ajustes (codificación, sonido, carpetas…)", L"Einstellungen (Kodierung, Ton, Ordner…)") \
     X(S_TIP_HIDE, L"Hide (stays in the notification area)", L"Masquer (reste dans la zone de notification)", L"Ocultar (permanece en el área de notificación)", L"Ausblenden (bleibt im Infobereich)") \
-    X(S_BTN_VID, L"Video", L"Vidéo", L"Vídeo", L"Video") \
-    X(S_BTN_AUD, L"Audio", L"Son", L"Audio", L"Ton") \
     X(S_ROW_VCODEC, L"Video codec", L"Codec vidéo", L"Códec de vídeo", L"Videocodec") \
     X(S_ROW_CONTAINER, L"Recording format", L"Format d’enregistrement", L"Formato de grabación", L"Aufnahmeformat") \
     X(S_ROW_VBR, L"Video bitrate", L"Débit vidéo", L"Tasa de bits de vídeo", L"Video-Bitrate") \
