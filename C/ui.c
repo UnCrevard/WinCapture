@@ -588,7 +588,8 @@ static BOOL bar_shows(int id)
 static int bar_w(BOOL expanded)
 {
     int n = 3 + (expanded ? 4 : 0);
-    int w = S(10) + n * S(28) + (n - 1) * S(3) + S(6);
+    int rw = g_rec ? S(60) - S(28) : 0;
+    int w = S(10) + n * S(28) + rw + (n - 1) * S(3) + S(6);
     if (expanded) w += S(3) + S(8) + S(6) + S(200);
     return w;
 }
@@ -602,10 +603,12 @@ void layout_bar(HWND h)
     W = c.right;
     for (int i = 0; i < 8; i++) {
         HWND b = GetDlgItem(h, g_barIds[i]);
+        int bw;
         if (!bar_shows(g_barIds[i])) { ShowWindow(b, SW_HIDE); continue; }
-        MoveWindow(b, x, y, S(28), BTN_H, TRUE);
+        bw = (g_barIds[i] == ID_REC && g_rec) ? S(60) : S(28);
+        MoveWindow(b, x, y, bw, BTN_H, TRUE);
         ShowWindow(b, SW_SHOWNA);
-        x += S(28) + S(3);
+        x += bw + S(3);
         if (g_barIds[i] == ID_CFG) x += S(8);
     }
     if (g_barExpanded) {
@@ -1231,7 +1234,16 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l)
         b = CreateSolidBrush(bg);
         FillRect(d->hDC, &d->rcItem, b);
         DeleteObject(b);
-        draw_icon(d->hDC, &d->rcItem, (int)d->CtlID, text_for(bg), bg, rec);
+        if (rec) {
+            const WCHAR *lbl = rec_aonly() ? T(S_BTN_AUD) : T(S_BTN_VID);
+            SelectObject(d->hDC, g_font);
+            SetBkMode(d->hDC, TRANSPARENT);
+            SetTextColor(d->hDC, text_for(bg));
+            DrawTextW(d->hDC, lbl, -1, &d->rcItem,
+                      DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+        } else {
+            draw_icon(d->hDC, &d->rcItem, (int)d->CtlID, text_for(bg), bg, rec);
+        }
         return TRUE;
     }
     case WM_KEYDOWN: {
