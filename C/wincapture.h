@@ -414,6 +414,7 @@ DWORD WINAPI audio_thread(LPVOID unused);
 HRESULT sink_open(const WCHAR *path, int w, int h, BOOL gpuMode);
 void rec_start(void);
 void rec_stop(void);
+void rec_stop_wait(void);
 void rec_pause_toggle(void);
 void toggle_rec(void);
 

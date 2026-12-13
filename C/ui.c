@@ -1335,6 +1335,7 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_DESTROY:
         geo_save();
         rec_stop();
+        rec_stop_wait();
         pick_end();
         uia_release();
         icons_free();

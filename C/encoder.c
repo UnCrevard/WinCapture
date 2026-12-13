@@ -14,6 +14,8 @@ REC rc;
 static WCHAR g_recPath[MAX_PATH];
 static HANDLE g_startTh;
 static volatile LONG g_starting;
+static volatile LONG g_stopping;
+static HANDLE g_stopDone;
 
 UINT64 raw100(void)
 {
@@ -492,27 +494,53 @@ fail:
     PostMessageW(g_main, WM_RECFAIL, 0, 0);
 }
 
+static void rec_finish(void)
+{
+    HANDLE h[2]; int n = 0; BOOL ok; int i;
+    if (rc.vth) h[n++] = rc.vth;
+    if (rc.ath) h[n++] = rc.ath;
+    ok = (n == 0) || WaitForMultipleObjects(n, h, TRUE, 10000) != WAIT_TIMEOUT;
+    if (ok) {
+        for (i = 0; i < n; i++) CloseHandle(h[i]);
+        rc.vth = rc.ath = NULL;
+        play_rec_sound();
+        IMFSinkWriter_Finalize(rc.sw);
+        REL(rc.sw);
+        gpu_free();
+        audio_close();
+        CloseHandle(rc.stopEv);
+    }
+    wcsncpy_s(g_lastFile, ARRAYSIZE(g_lastFile), g_recPath, _TRUNCATE);
+    InterlockedExchange(&g_stopping, 0);
+    if (g_stopDone) SetEvent(g_stopDone);
+    PostMessageW(g_main, WM_RECREADY, 0, 0);
+}
+
+static DWORD WINAPI rec_stop_thread(LPVOID unused)
+{
+    (void)unused;
+    rec_finish();
+    return 0;
+}
+
 void rec_stop(void)
 {
-    HANDLE h[2]; int n = 0;
     HANDLE st = (HANDLE)InterlockedExchangePointer(&g_startTh, NULL);
     if (st) { WaitForSingleObject(st, 10000); CloseHandle(st); }
     if (!g_rec) return;
     SetEvent(rc.stopEv);
-    if (rc.vth) h[n++] = rc.vth;
-    if (rc.ath) h[n++] = rc.ath;
-    if (n > 0) WaitForMultipleObjects(n, h, TRUE, 10000);
-    for (int i = 0; i < n; i++) CloseHandle(h[i]);
-    play_rec_sound();
-    /* Finalize vide et ferme le muxeur; aucun remux post-enregistrement n'est lancé. */
-    IMFSinkWriter_Finalize(rc.sw);
-    REL(rc.sw);
-    gpu_free();
-    audio_close();
-    CloseHandle(rc.stopEv);
     g_rec = FALSE;
-    wcsncpy_s(g_lastFile, ARRAYSIZE(g_lastFile), g_recPath, _TRUNCATE);
     ui_update();
+    if (InterlockedExchange(&g_stopping, 1)) return;
+    if (!g_stopDone) g_stopDone = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (g_stopDone) ResetEvent(g_stopDone);
+    if (CreateThread(NULL, 0, rec_stop_thread, NULL, 0, NULL) == NULL)
+        rec_finish();
+}
+
+void rec_stop_wait(void)
+{
+    if (g_stopDone) WaitForSingleObject(g_stopDone, 15000);
 }
 
 void rec_pause_toggle(void)
@@ -541,6 +569,7 @@ void toggle_rec(void)
 {
     RECT r; int w, h;
     if (g_rec) { rec_stop(); return; }
+    if (g_stopping) return;
     get_region(&r);
     w = (r.right - r.left) & ~1; h = (r.bottom - r.top) & ~1;
     if (w < 128 || h < 72) {
