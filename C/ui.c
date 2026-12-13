@@ -1311,6 +1311,12 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l)
         }
         return 0;
     }
+    case WM_RECREADY:
+        ui_update();
+        return 0;
+    case WM_RECFAIL:
+        MessageBoxW(g_main, T(S_ENC_FAIL), T(S_APP), MB_ICONERROR);
+        return 0;
     case WM_TRAY:
         if (l == WM_LBUTTONUP) toggle_visible();
         else if (l == WM_RBUTTONUP) tray_menu();

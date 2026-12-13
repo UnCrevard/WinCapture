@@ -70,6 +70,8 @@ extern int g_dpi;
 #define WM_TRAY    (WM_APP + 1)
 #define WM_PICKMSG (WM_APP + 2)   /* évènements souris interceptés pendant le ciblage */
 #define WM_RELANG  (WM_APP + 3)   /* langue changée : recréer les fenêtres auxiliaires */
+#define WM_RECREADY (WM_APP + 4)  /* démarrage d'enregistrement terminé (thread) : rafraîchir l'UI */
+#define WM_RECFAIL (WM_APP + 5)   /* échec de démarrage d'enregistrement (thread) */
 
 enum {
     ID_SHOT = 1, ID_REC, ID_SIZE, ID_PICK, ID_CFG, ID_CLOSE, ID_BARE, ID_PAUSE,
