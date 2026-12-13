@@ -88,68 +88,68 @@ void get_region(RECT *r)
 /* ------------------------------------------------------------------ */
 /* Effets de clic souris (vidéo)                                       */
 /* ------------------------------------------------------------------ */
-static void click_add(int x, int y, int btn, UINT64 now)
+static void click_add(REC *s, int x, int y, int btn, UINT64 now)
 {
-    if (rc.clickCount < MAX_CLICKS) {
-        rc.clickRings[rc.clickCount].x = x;
-        rc.clickRings[rc.clickCount].y = y;
-        rc.clickRings[rc.clickCount].btn = btn;
-        rc.clickRings[rc.clickCount].t0 = now;
-        rc.clickCount++;
+    if (s->clickCount < MAX_CLICKS) {
+        s->clickRings[s->clickCount].x = x;
+        s->clickRings[s->clickCount].y = y;
+        s->clickRings[s->clickCount].btn = btn;
+        s->clickRings[s->clickCount].t0 = now;
+        s->clickCount++;
     } else {
-        memmove(&rc.clickRings[0], &rc.clickRings[1], sizeof(CLICKRING) * (MAX_CLICKS - 1));
-        rc.clickRings[MAX_CLICKS - 1].x = x;
-        rc.clickRings[MAX_CLICKS - 1].y = y;
-        rc.clickRings[MAX_CLICKS - 1].btn = btn;
-        rc.clickRings[MAX_CLICKS - 1].t0 = now;
+        memmove(&s->clickRings[0], &s->clickRings[1], sizeof(CLICKRING) * (MAX_CLICKS - 1));
+        s->clickRings[MAX_CLICKS - 1].x = x;
+        s->clickRings[MAX_CLICKS - 1].y = y;
+        s->clickRings[MAX_CLICKS - 1].btn = btn;
+        s->clickRings[MAX_CLICKS - 1].t0 = now;
     }
 }
 
-void click_poll(UINT64 now)
+void click_poll(REC *s, UINT64 now)
 {
     BOOL curL, curR;
     int i = 0;
-    while (i < rc.clickCount) {
-        if (now >= rc.clickRings[i].t0 && now - rc.clickRings[i].t0 >= CLICK_DUR100) {
-            memmove(&rc.clickRings[i], &rc.clickRings[i + 1], (size_t)(rc.clickCount - i - 1) * sizeof(CLICKRING));
-            rc.clickCount--;
+    while (i < s->clickCount) {
+        if (now >= s->clickRings[i].t0 && now - s->clickRings[i].t0 >= CLICK_DUR100) {
+            memmove(&s->clickRings[i], &s->clickRings[i + 1], (size_t)(s->clickCount - i - 1) * sizeof(CLICKRING));
+            s->clickCount--;
         } else {
             i++;
         }
     }
-    if (!rc.clicks || rc.paused) { rc.prevL = rc.prevR = FALSE; return; }
+    if (!s->clicks || s->paused) { s->prevL = s->prevR = FALSE; return; }
     curL = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
     curR = (GetAsyncKeyState(VK_RBUTTON) & 0x8000) != 0;
-    if ((curL && !rc.prevL) || (curR && !rc.prevR)) {
+    if ((curL && !s->prevL) || (curR && !s->prevR)) {
         POINT pt;
         GetCursorPos(&pt);
-        if (curL && !rc.prevL) click_add(pt.x, pt.y, 1, now);
-        if (curR && !rc.prevR) click_add(pt.x, pt.y, 2, now);
+        if (curL && !s->prevL) click_add(s, pt.x, pt.y, 1, now);
+        if (curR && !s->prevR) click_add(s, pt.x, pt.y, 2, now);
     }
-    rc.prevL = curL;
-    rc.prevR = curR;
+    s->prevL = curL;
+    s->prevR = curR;
 }
 
-BOOL click_any_active(UINT64 now)
+BOOL click_any_active(REC *s, UINT64 now)
 {
-    for (int i = 0; i < rc.clickCount; i++)
-        if (now >= rc.clickRings[i].t0 && now - rc.clickRings[i].t0 < CLICK_DUR100) return TRUE;
+    for (int i = 0; i < s->clickCount; i++)
+        if (now >= s->clickRings[i].t0 && now - s->clickRings[i].t0 < CLICK_DUR100) return TRUE;
     return FALSE;
 }
 
-void draw_click_rings_gdi(HDC dc, int rx, int ry, UINT64 now)
+void draw_click_rings_gdi(REC *s, HDC dc, int rx, int ry, UINT64 now)
 {
     HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH));
-    for (int i = 0; i < rc.clickCount; i++) {
+    for (int i = 0; i < s->clickCount; i++) {
         UINT64 age; double p; int rad, cx, cy; COLORREF col; HPEN pen, op;
-        if (now < rc.clickRings[i].t0) continue;
-        age = now - rc.clickRings[i].t0;
+        if (now < s->clickRings[i].t0) continue;
+        age = now - s->clickRings[i].t0;
         if (age >= CLICK_DUR100) continue;
         p = (double)age / (double)CLICK_DUR100;
         rad = 6 + (int)(p * 18.0);
-        cx = rc.clickRings[i].x - rx;
-        cy = rc.clickRings[i].y - ry;
-        col = rc.clickRings[i].btn == 2 ? RGB(255, 140, 0) : RGB(0, 165, 255);
+        cx = s->clickRings[i].x - rx;
+        cy = s->clickRings[i].y - ry;
+        col = s->clickRings[i].btn == 2 ? RGB(255, 140, 0) : RGB(0, 165, 255);
         pen = CreatePen(PS_SOLID, 2, col);
         op = (HPEN)SelectObject(dc, pen);
         Ellipse(dc, cx - rad, cy - rad, cx + rad + 1, cy + rad + 1);
@@ -249,28 +249,28 @@ void shot_countdown_tick(void)
 /* ------------------------------------------------------------------ */
 /* Fil vidéo GDI                                                       */
 /* ------------------------------------------------------------------ */
-static void vfr_commit(IMFSample **pend, UINT64 *pendTs, IMFSample *s, UINT64 now, BOOL vfr)
+static void vfr_commit(REC *s, IMFSample **pend, UINT64 *pendTs, IMFSample *sp, UINT64 now, BOOL vfr)
 {
     if (vfr) {
         if (*pend) {
             IMFSample_SetSampleDuration(*pend, (LONGLONG)(now - *pendTs));
-            IMFSinkWriter_WriteSample(rc.sw, rc.vidx, *pend);
+            IMFSinkWriter_WriteSample(s->sw, s->vidx, *pend);
             REL(*pend);
         }
-        *pend = s; *pendTs = now;
+        *pend = sp; *pendTs = now;
     } else {
-        IMFSinkWriter_WriteSample(rc.sw, rc.vidx, s);
-        REL(s);
+        IMFSinkWriter_WriteSample(s->sw, s->vidx, sp);
+        REL(sp);
     }
 }
 
-static void vfr_flush(IMFSample **pend, UINT64 *pendTs, UINT64 dur)
+static void vfr_flush(REC *s, IMFSample **pend, UINT64 *pendTs, UINT64 dur)
 {
     UINT64 end;
     if (!*pend) return;
-    end = now100();
+    end = now100_s(s);
     IMFSample_SetSampleDuration(*pend, (LONGLONG)(end > *pendTs + dur ? end - *pendTs : dur));
-    IMFSinkWriter_WriteSample(rc.sw, rc.vidx, *pend);
+    IMFSinkWriter_WriteSample(s->sw, s->vidx, *pend);
     REL(*pend);
     *pend = NULL;
 }
@@ -293,27 +293,27 @@ static IMFSample *make_video_sample(const void *bits, DWORD size, UINT64 ts, UIN
     return s;
 }
 
-DWORD WINAPI video_thread(LPVOID unused)
+DWORD WINAPI video_thread(LPVOID p)
 {
-    GRAB g; BYTE *last; DWORD size = (DWORD)rc.w * rc.h * 4;
-    UINT64 dur = 10000000ULL / rc.fps, next = 0, pendTs = 0;
-    IMFSample *pend = NULL; BOOL vfr = rc.vfr;
-    (void)unused;
-    if (!grab_init(&g, rc.w, rc.h)) return 0;
+    REC *ss = (REC *)p;
+    GRAB g; BYTE *last; DWORD size = (DWORD)ss->w * ss->h * 4;
+    UINT64 dur = 10000000ULL / ss->fps, next = 0, pendTs = 0;
+    IMFSample *pend = NULL; BOOL vfr = ss->vfr;
+    if (!grab_init(&g, ss->w, ss->h)) return 0;
     last = (BYTE *)malloc(size);
 
     for (;;) {
         UINT64 now;
-        if (WaitForSingleObject(rc.stopEv, 0) == WAIT_OBJECT_0) break;
-        if (rc.paused) {
-            if (WaitForSingleObject(rc.stopEv, 20) == WAIT_OBJECT_0) break;
+        if (WaitForSingleObject(ss->stopEv, 0) == WAIT_OBJECT_0) break;
+        if (ss->paused) {
+            if (WaitForSingleObject(ss->stopEv, 20) == WAIT_OBJECT_0) break;
             continue;
         }
-        now = now100();
-        click_poll(now);
+        now = now100_s(ss);
+        click_poll(ss, now);
 
         if (now < next) {
-            if (WaitForSingleObject(rc.stopEv, (DWORD)((next - now) / 10000)) == WAIT_OBJECT_0) break;
+            if (WaitForSingleObject(ss->stopEv, (DWORD)((next - now) / 10000)) == WAIT_OBJECT_0) break;
             continue;
         }
         next += dur;
@@ -322,19 +322,19 @@ DWORD WINAPI video_thread(LPVOID unused)
         {
             RECT rr;
             get_region(&rr);
-            grab_frame(&g, rr.left, rr.top, rc.cursor);
-            if (rc.clicks) draw_click_rings_gdi(g.dc, rr.left, rr.top, now);
+            grab_frame(&g, rr.left, rr.top, ss->cursor);
+            if (ss->clicks) draw_click_rings_gdi(ss, g.dc, rr.left, rr.top, now);
         }
 
-        if (!vfr || !pend || now - pendTs >= 10000000ULL || click_any_active(now) || memcmp(last, g.bits, size) != 0) {
-            IMFSample *s = make_video_sample(g.bits, size, now, dur);
-            if (s) {
-                vfr_commit(&pend, &pendTs, s, now, vfr);
+        if (!vfr || !pend || now - pendTs >= 10000000ULL || click_any_active(ss, now) || memcmp(last, g.bits, size) != 0) {
+            IMFSample *sp = make_video_sample(g.bits, size, now, dur);
+            if (sp) {
+                vfr_commit(ss, &pend, &pendTs, sp, now, vfr);
                 if (vfr) memcpy(last, g.bits, size);
             }
         }
     }
-    vfr_flush(&pend, &pendTs, dur);
+    vfr_flush(ss, &pend, &pendTs, dur);
     free(last);
     grab_free(&g);
     return 0;
@@ -353,29 +353,18 @@ typedef struct {
     BOOL    (STDMETHODCALLTYPE *GetMultithreadProtected)(void *);
 } MTVTBL;
 
-typedef struct {
-    ID3D11Device *dev; ID3D11DeviceContext *ctx;
-    ID3D11VideoDevice *vdev; ID3D11VideoContext *vctx;
-    ID3D11VideoProcessorEnumerator *venum; ID3D11VideoProcessor *vp;
-    IDXGIOutput1 *out1; IDXGIOutputDuplication *dupl;
-    IMFDXGIDeviceManager *mgr; UINT mgrToken;
-    IMFVideoSampleAllocatorEx *alloc;
-    ID3D11Texture2D *full, *desk, *comp, *stage;
-    ID3D11VideoProcessorInputView *vDesk, *vComp;
-    RECT mon; int monW, monH;
-    int w, h, rx, ry;
-    BOOL haveImage, ptrVisible; POINT ptrPos;
-    BYTE *meta; UINT metaCap;
-    BYTE *shape; UINT shapeCap;
-    int cw, ch; BYTE *cbgra, *cmode;
-    BYTE *scratch;
-} GPUCAP;
-static GPUCAP gpu;
+/* Le contexte GPU (GPUCAP) est déclaré dans wincapture.h : il vit dans la
+ * session REC de l'enregistrement en cours, pas dans un global. */
+static const WCHAR *g_gpuStage = L"init";
 
-void gpu_free(void)
+const WCHAR *gpu_fail_stage(void)
 {
-    GPUCAP *g = &gpu;
-    encoder_set_d3d_manager(NULL);
+    return g_gpuStage;
+}
+
+void gpu_free(REC *s)
+{
+    GPUCAP *g = &s->gc;
     if (g->alloc) { IMFVideoSampleAllocatorEx_UninitializeSampleAllocator(g->alloc); REL(g->alloc); }
     REL(g->vDesk); REL(g->vComp);
     REL(g->full); REL(g->desk); REL(g->comp); REL(g->stage);
@@ -390,9 +379,9 @@ static BOOL gpu_open_dup(GPUCAP *g)
 {
     DXGI_OUTDUPL_DESC dd;
     REL(g->dupl);
-    if (FAILED(IDXGIOutput1_DuplicateOutput(g->out1, (IUnknown *)g->dev, &g->dupl))) return FALSE;
+    if (FAILED(IDXGIOutput1_DuplicateOutput(g->out1, (IUnknown *)g->dev, &g->dupl))) { g_gpuStage = L"duplication"; return FALSE; }
     IDXGIOutputDuplication_GetDesc(g->dupl, &dd);
-    if (dd.ModeDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || dd.DesktopImageInSystemMemory) { REL(g->dupl); return FALSE; }
+    if (dd.ModeDesc.Format != DXGI_FORMAT_B8G8R8A8_UNORM || dd.DesktopImageInSystemMemory) { REL(g->dupl); g_gpuStage = L"desktop format"; return FALSE; }
     return TRUE;
 }
 
@@ -407,9 +396,9 @@ static BOOL gpu_tex(GPUCAP *g, ID3D11Texture2D **pt, int w, int h, D3D11_USAGE u
     return SUCCEEDED(ID3D11Device_CreateTexture2D(g->dev, &td, NULL, pt));
 }
 
-BOOL gpu_init(int *pw, int *ph, int fps)
+BOOL gpu_init(REC *s, int *pw, int *ph, int fps)
 {
-    GPUCAP *g = &gpu;
+    GPUCAP *g = &s->gc;
     RECT r; POINT c; HMONITOR hm;
     IDXGIFactory1 *fac = NULL; IDXGIAdapter *ad = NULL; IDXGIOutput *out = NULL, *fout = NULL;
     DXGI_OUTPUT_DESC od; DXGI_OUTDUPL_DESC dd;
@@ -427,7 +416,7 @@ BOOL gpu_init(int *pw, int *ph, int fps)
     c.x = (r.left + r.right) / 2; c.y = (r.top + r.bottom) / 2;
     hm = MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST);
 
-    if (FAILED(CreateDXGIFactory1(&MY_IID_IDXGIFactory1, (void **)&fac))) return FALSE;
+    if (FAILED(CreateDXGIFactory1(&MY_IID_IDXGIFactory1, (void **)&fac))) { g_gpuStage = L"DXGI factory"; return FALSE; }
     for (i = 0; !fout; i++) {
         if (IDXGIFactory1_EnumAdapters(fac, i, &ad) == DXGI_ERROR_NOT_FOUND) break;
         for (j = 0; ; j++) {
@@ -438,15 +427,16 @@ BOOL gpu_init(int *pw, int *ph, int fps)
         if (!fout) REL(ad);
     }
     REL(fac);
-    if (!fout) goto fail;
-    if (od.Rotation != DXGI_MODE_ROTATION_IDENTITY && od.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED) goto fail;
+    if (!fout) { g_gpuStage = L"output"; goto fail; }
+    if (od.Rotation != DXGI_MODE_ROTATION_IDENTITY && od.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED) { g_gpuStage = L"rotation"; goto fail; }
     g->mon = od.DesktopCoordinates;
 
+    g_gpuStage = L"D3D11 device";
     if (FAILED(D3D11CreateDevice(ad, D3D_DRIVER_TYPE_UNKNOWN, NULL,
                                  D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
                                  fls, 3, D3D11_SDK_VERSION, &g->dev, NULL, &g->ctx))) goto fail;
     REL(ad);
-    if (FAILED(IDXGIOutput_QueryInterface(fout, &MY_IID_IDXGIOutput1, (void **)&g->out1))) goto fail;
+    if (FAILED(IDXGIOutput_QueryInterface(fout, &MY_IID_IDXGIOutput1, (void **)&g->out1))) { g_gpuStage = L"IDXGIOutput1"; goto fail; }
     REL(fout);
 
     if (SUCCEEDED(ID3D11Device_QueryInterface(g->dev, &MY_IID_ID3D10Multithread, &mt)) && mt) {
@@ -454,14 +444,15 @@ BOOL gpu_init(int *pw, int *ph, int fps)
         vt->SetMultithreadProtected(mt, TRUE);
         vt->Release(mt);
     }
-    if (FAILED(ID3D11Device_QueryInterface(g->dev, &MY_IID_ID3D11VideoDevice, (void **)&g->vdev))) goto fail;
-    if (FAILED(ID3D11DeviceContext_QueryInterface(g->ctx, &MY_IID_ID3D11VideoContext, (void **)&g->vctx))) goto fail;
+    if (FAILED(ID3D11Device_QueryInterface(g->dev, &MY_IID_ID3D11VideoDevice, (void **)&g->vdev))) { g_gpuStage = L"video device"; goto fail; }
+    if (FAILED(ID3D11DeviceContext_QueryInterface(g->ctx, &MY_IID_ID3D11VideoContext, (void **)&g->vctx))) { g_gpuStage = L"video context"; goto fail; }
 
     {
         MFT_REGISTER_TYPE_INFO in, out2;
         in.guidMajorType = MFMediaType_Video;  in.guidSubtype = MFVideoFormat_NV12;
         out2.guidMajorType = MFMediaType_Video;
         out2.guidSubtype = g_cfg.vcodec ? MY_MFVideoFormat_HEVC : MFVideoFormat_H264;
+        g_gpuStage = g_cfg.vcodec ? L"HEVC hardware encoder" : L"H264 hardware encoder";
         if (FAILED(MFTEnumEx(MFT_CATEGORY_VIDEO_ENCODER, MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER,
                              &in, &out2, &acts, &nact)) || nact == 0) goto fail;
         for (i = 0; i < nact; i++) IUnknown_Release((IUnknown *)acts[i]);
@@ -475,15 +466,15 @@ BOOL gpu_init(int *pw, int *ph, int fps)
     if (w > g->monW) w = g->monW;
     if (h > g->monH) h = g->monH;
     w &= ~1; h &= ~1;
-    if (w < 128 || h < 72) goto fail;
+    if (w < 128 || h < 72) { g_gpuStage = L"size"; goto fail; }
     g->w = w; g->h = h;
 
     if (!gpu_tex(g, &g->full, g->monW, g->monH, D3D11_USAGE_DEFAULT, D3D11_BIND_SHADER_RESOURCE, 0) ||
         !gpu_tex(g, &g->desk, w, h, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0) ||
         !gpu_tex(g, &g->comp, w, h, D3D11_USAGE_DEFAULT, D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE, 0) ||
-        !gpu_tex(g, &g->stage, 256, 256, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ)) goto fail;
+        !gpu_tex(g, &g->stage, 256, 256, D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ)) { g_gpuStage = L"textures"; goto fail; }
     g->scratch = (BYTE *)malloc((size_t)256 * 256 * 4);
-    if (!g->scratch) goto fail;
+    if (!g->scratch) { g_gpuStage = L"scratch"; goto fail; }
 
     ZeroMemory(&cd, sizeof cd);
     cd.InputFrameFormat = D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE;
@@ -492,13 +483,13 @@ BOOL gpu_init(int *pw, int *ph, int fps)
     cd.OutputFrameRate = cd.InputFrameRate;
     cd.OutputWidth = (UINT)w; cd.OutputHeight = (UINT)h;
     cd.Usage = D3D11_VIDEO_USAGE_PLAYBACK_NORMAL;
-    if (FAILED(ID3D11VideoDevice_CreateVideoProcessorEnumerator(g->vdev, &cd, &g->venum))) goto fail;
+    if (FAILED(ID3D11VideoDevice_CreateVideoProcessorEnumerator(g->vdev, &cd, &g->venum))) { g_gpuStage = L"VP enumerator"; goto fail; }
     if (FAILED(ID3D11VideoProcessorEnumerator_CheckVideoProcessorFormat(g->venum, DXGI_FORMAT_NV12, &fmt)) ||
-        !(fmt & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT)) goto fail;
+        !(fmt & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_OUTPUT)) { g_gpuStage = L"NV12 output"; goto fail; }
     fmt = 0;
     if (FAILED(ID3D11VideoProcessorEnumerator_CheckVideoProcessorFormat(g->venum, DXGI_FORMAT_B8G8R8A8_UNORM, &fmt)) ||
-        !(fmt & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT)) goto fail;
-    if (FAILED(ID3D11VideoDevice_CreateVideoProcessor(g->vdev, g->venum, 0, &g->vp))) goto fail;
+        !(fmt & D3D11_VIDEO_PROCESSOR_FORMAT_SUPPORT_INPUT)) { g_gpuStage = L"BGRA input"; goto fail; }
+    if (FAILED(ID3D11VideoDevice_CreateVideoProcessor(g->vdev, g->venum, 0, &g->vp))) { g_gpuStage = L"video processor"; goto fail; }
     ZeroMemory(&csIn, sizeof csIn);  csIn.RGB_Range = 0;
     ZeroMemory(&csOut, sizeof csOut); csOut.YCbCr_Matrix = 1;
     csOut.Nominal_Range = D3D11_VIDEO_PROCESSOR_NOMINAL_RANGE_16_235;
@@ -511,17 +502,16 @@ BOOL gpu_init(int *pw, int *ph, int fps)
     iv.FourCC = 0; iv.ViewDimension = D3D11_VPIV_DIMENSION_TEXTURE2D;
     iv.Texture2D.MipSlice = 0; iv.Texture2D.ArraySlice = 0;
     if (FAILED(ID3D11VideoDevice_CreateVideoProcessorInputView(g->vdev, (ID3D11Resource *)g->desk, g->venum, &iv, &g->vDesk)) ||
-        FAILED(ID3D11VideoDevice_CreateVideoProcessorInputView(g->vdev, (ID3D11Resource *)g->comp, g->venum, &iv, &g->vComp))) goto fail;
+        FAILED(ID3D11VideoDevice_CreateVideoProcessorInputView(g->vdev, (ID3D11Resource *)g->comp, g->venum, &iv, &g->vComp))) { g_gpuStage = L"input views"; goto fail; }
 
-    if (FAILED(MFCreateDXGIDeviceManager(&g->mgrToken, &g->mgr))) goto fail;
-    if (FAILED(IMFDXGIDeviceManager_ResetDevice(g->mgr, (IUnknown *)g->dev, g->mgrToken))) goto fail;
-    encoder_set_d3d_manager(g->mgr);
+    if (FAILED(MFCreateDXGIDeviceManager(&g->mgrToken, &g->mgr))) { g_gpuStage = L"MF device manager"; goto fail; }
+    if (FAILED(IMFDXGIDeviceManager_ResetDevice(g->mgr, (IUnknown *)g->dev, g->mgrToken))) { g_gpuStage = L"MF reset device"; goto fail; }
     if (FAILED(MFCreateVideoSampleAllocatorEx(&MY_IID_IMFVideoSampleAllocatorEx, (void **)&g->alloc))) goto fail;
     if (FAILED(IMFVideoSampleAllocatorEx_SetDirectXManager(g->alloc, (IUnknown *)g->mgr))) goto fail;
     nv = vtype(&MFVideoFormat_NV12, w, h, fps, 0);
-    if (!nv || FAILED(MFCreateAttributes(&aa, 1))) goto fail;
+    if (!nv || FAILED(MFCreateAttributes(&aa, 1))) { g_gpuStage = L"allocator"; goto fail; }
     IMFAttributes_SetUINT32(aa, &MF_SA_D3D11_BINDFLAGS, D3D11_BIND_RENDER_TARGET);
-    if (FAILED(IMFVideoSampleAllocatorEx_InitializeSampleAllocatorEx(g->alloc, 3, 8, aa, nv))) goto fail;
+    if (FAILED(IMFVideoSampleAllocatorEx_InitializeSampleAllocatorEx(g->alloc, 3, 8, aa, nv))) { g_gpuStage = L"allocator init"; goto fail; }
     REL(aa); REL(nv);
 
     *pw = w; *ph = h;
@@ -529,7 +519,7 @@ BOOL gpu_init(int *pw, int *ph, int fps)
 
 fail:
     REL(aa); REL(nv); REL(ad); REL(fout);
-    gpu_free();
+    gpu_free(s);
     return FALSE;
 }
 
@@ -667,18 +657,18 @@ static BOOL gpu_draw_cursor(GPUCAP *g)
     return TRUE;
 }
 
-static BOOL gpu_draw_clicks(GPUCAP *g, BOOL compReady, UINT64 now)
+static BOOL gpu_draw_clicks(REC *s, GPUCAP *g, BOOL compReady, UINT64 now)
 {
-    for (int i = 0; i < rc.clickCount; i++) {
+    for (int i = 0; i < s->clickCount; i++) {
         UINT64 age; double p; int rad, rcx, rcy, x0, y0, x1, y1, iw, ih, x, y;
         BYTE rb, gb, bb; D3D11_BOX box; D3D11_MAPPED_SUBRESOURCE ms; BYTE *tmp;
-        if (now < rc.clickRings[i].t0) continue;
-        age = now - rc.clickRings[i].t0;
+        if (now < s->clickRings[i].t0) continue;
+        age = now - s->clickRings[i].t0;
         if (age >= CLICK_DUR100) continue;
         p = (double)age / (double)CLICK_DUR100;
         rad = 6 + (int)(p * 18.0);
-        rcx = rc.clickRings[i].x - g->mon.left - g->rx;
-        rcy = rc.clickRings[i].y - g->mon.top - g->ry;
+        rcx = s->clickRings[i].x - g->mon.left - g->rx;
+        rcy = s->clickRings[i].y - g->mon.top - g->ry;
         x0 = imax(0, rcx - rad - 3); y0 = imax(0, rcy - rad - 3);
         x1 = imin(g->w, rcx + rad + 4); y1 = imin(g->h, rcy + rad + 4);
         iw = x1 - x0; ih = y1 - y0;
@@ -697,7 +687,7 @@ static BOOL gpu_draw_clicks(GPUCAP *g, BOOL compReady, UINT64 now)
         for (y = 0; y < ih; y++)
             memcpy(tmp + (size_t)y * iw * 4, (BYTE *)ms.pData + (size_t)y * ms.RowPitch, (size_t)iw * 4);
         ID3D11DeviceContext_Unmap(g->ctx, (ID3D11Resource *)g->stage, 0);
-        if (rc.clickRings[i].btn == 2) { rb = 255; gb = 140; bb = 0; }
+        if (s->clickRings[i].btn == 2) { rb = 255; gb = 140; bb = 0; }
         else                           { rb = 0;   gb = 165; bb = 255; }
         for (y = 0; y < ih; y++)
             for (x = 0; x < iw; x++) {
@@ -716,7 +706,7 @@ static BOOL gpu_draw_clicks(GPUCAP *g, BOOL compReady, UINT64 now)
     return compReady;
 }
 
-static IMFSample *gpu_frame(GPUCAP *g, BOOL withCursor, UINT64 now)
+static IMFSample *gpu_frame(REC *s, GPUCAP *g, BOOL withCursor, UINT64 now)
 {
     IMFSample *s = NULL; IMFMediaBuffer *mb = NULL; IMFDXGIBuffer *db = NULL; ID3D11Texture2D *tex = NULL;
     ID3D11VideoProcessorOutputView *ov = NULL; ID3D11VideoProcessorInputView *in;
@@ -737,7 +727,7 @@ static IMFSample *gpu_frame(GPUCAP *g, BOOL withCursor, UINT64 now)
     box.right = (UINT)(g->rx + g->w); box.bottom = (UINT)(g->ry + g->h); box.back = 1;
     ID3D11DeviceContext_CopySubresourceRegion(g->ctx, (ID3D11Resource *)g->desk, 0, 0, 0, 0, (ID3D11Resource *)g->full, 0, &box);
     compReady = withCursor ? gpu_draw_cursor(g) : FALSE;
-    if (rc.clicks) compReady = gpu_draw_clicks(g, compReady, now);
+    if (s->clicks) compReady = gpu_draw_clicks(s, g, compReady, now);
     in = compReady ? g->vComp : g->vDesk;
 
     ZeroMemory(&od, sizeof od);
@@ -766,32 +756,32 @@ done:
     return s;
 }
 
-DWORD WINAPI video_thread_gpu(LPVOID unused)
+DWORD WINAPI video_thread_gpu(LPVOID p)
 {
-    GPUCAP *g = &gpu;
-    UINT64 dur = 10000000ULL / rc.fps, next = 0, pendTs = 0;
-    BOOL dirty = TRUE, vfr = rc.vfr, wasPaused = FALSE;
+    REC *ss = (REC *)p;
+    GPUCAP *g = &ss->gc;
+    UINT64 dur = 10000000ULL / ss->fps, next = 0, pendTs = 0;
+    BOOL dirty = TRUE, vfr = ss->vfr, wasPaused = FALSE;
     IMFSample *pend = NULL;
     int lrx = -1, lry = -1;
-    (void)unused;
 
-    while (WaitForSingleObject(rc.stopEv, 0) != WAIT_OBJECT_0) {
+    while (WaitForSingleObject(ss->stopEv, 0) != WAIT_OBJECT_0) {
         UINT64 now;
         DWORD tmo;
         DXGI_OUTDUPL_FRAME_INFO fi; IDXGIResource *res = NULL; HRESULT hr;
-        if (rc.paused) {
+        if (ss->paused) {
             wasPaused = TRUE;
-            if (WaitForSingleObject(rc.stopEv, 20) == WAIT_OBJECT_0) break;
+            if (WaitForSingleObject(ss->stopEv, 20) == WAIT_OBJECT_0) break;
             continue;
         }
         if (wasPaused) { wasPaused = FALSE; dirty = TRUE; }
-        now = now100();
-        click_poll(now);
+        now = now100_s(ss);
+        click_poll(ss, now);
         tmo = now < next ? (DWORD)((next - now) / 10000) : 0;
 
         hr = IDXGIOutputDuplication_AcquireNextFrame(g->dupl, tmo, &fi, &res);
         if (SUCCEEDED(hr)) {
-            gpu_on_frame(g, &fi, res, rc.cursor, &dirty);
+            gpu_on_frame(g, &fi, res, ss->cursor, &dirty);
             IDXGIOutputDuplication_ReleaseFrame(g->dupl);
             REL(res);
         } else if (hr == DXGI_ERROR_ACCESS_LOST) {
@@ -801,28 +791,28 @@ DWORD WINAPI video_thread_gpu(LPVOID unused)
             Sleep(5);
         }
 
-        now = now100();
-        click_poll(now);
+        now = now100_s(ss);
+        click_poll(ss, now);
         if (now < next) continue;
         next += dur;
         if (now > next + dur * 2) next = now + dur;
 
         gpu_update_region(g);
         if (g->rx != lrx || g->ry != lry) { lrx = g->rx; lry = g->ry; dirty = TRUE; }
-        if (click_any_active(now)) dirty = TRUE;
+        if (click_any_active(ss, now)) dirty = TRUE;
         if (!g->haveImage) continue;
 
         if (!vfr || !pend || dirty || now - pendTs >= 10000000ULL) {
-            IMFSample *s = gpu_frame(g, rc.cursor, now);
-            if (s) {
-                IMFSample_SetSampleTime(s, (LONGLONG)now);
-                IMFSample_SetSampleDuration(s, (LONGLONG)dur);
-                vfr_commit(&pend, &pendTs, s, now, vfr);
+            IMFSample *sp = gpu_frame(ss, g, ss->cursor, now);
+            if (sp) {
+                IMFSample_SetSampleTime(sp, (LONGLONG)now);
+                IMFSample_SetSampleDuration(sp, (LONGLONG)dur);
+                vfr_commit(ss, &pend, &pendTs, sp, now, vfr);
             }
             dirty = FALSE;
         }
     }
-    vfr_flush(&pend, &pendTs, dur);
+    vfr_flush(ss, &pend, &pendTs, dur);
     return 0;
 }
 

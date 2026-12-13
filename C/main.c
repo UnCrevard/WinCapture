@@ -591,6 +591,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE hprev, PWSTR cmd, int show)
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     icons_init();
     MFStartup(MF_VERSION, MFSTARTUP_FULL);
+    rec_init();
     {
         INITCOMMONCONTROLSEX icc;
         icc.dwSize = sizeof icc; icc.dwICC = ICC_HOTKEY_CLASS | ICC_BAR_CLASSES | ICC_WIN95_CLASSES;

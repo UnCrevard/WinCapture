@@ -182,7 +182,7 @@ static void draw_icon(HDC dc, const RECT *br, int id, COLORREF fg, COLORREF bg, 
             else     Ellipse(dc, cx - r * 4 / 5, cy - r * 4 / 5, cx + r * 4 / 5 + 1, cy + r * 4 / 5 + 1);
         } else if (id == ID_PAUSE) {
             SelectObject(dc, solid);
-            if (rc.paused) {
+            if (rec_paused()) {
                 POINT tri[3];
                 tri[0].x = cx - r * 2 / 3; tri[0].y = cy - r * 3 / 4;
                 tri[1].x = cx - r * 2 / 3; tri[1].y = cy + r * 3 / 4;
@@ -452,7 +452,7 @@ void tray_menu(void)
     AppendMenuW(m, MF_STRING, IDM_REC, t2);
     if (g_rec) {
         hk_text(g_cfg.hkPause, hk, ARRAYSIZE(hk));
-        swprintf_s(t3, ARRAYSIZE(t3), rc.paused ? T(S_MENU_RESUME) : T(S_MENU_PAUSE), hk);
+        swprintf_s(t3, ARRAYSIZE(t3), rec_paused() ? T(S_MENU_RESUME) : T(S_MENU_PAUSE), hk);
         AppendMenuW(m, MF_STRING, ID_PAUSE, t3);
     }
     AppendMenuW(m, MF_POPUP, (UINT_PTR)size_menu(), T(S_MENU_SIZE));
@@ -512,7 +512,7 @@ void update_title(void)
     } else if (g_rec) {
         UINT64 s = now100() / 10000000ULL;
         swprintf_s(t, ARRAYSIZE(t), L"%s %02u:%02u  %d × %d  @ %d, %d",
-                   rc.paused ? L"II" : L"●", (UINT)(s / 60), (UINT)(s % 60), rc.w, rc.h, cx, cy);
+                   rec_paused() ? L"II" : L"●", (UINT)(s / 60), (UINT)(s % 60), rec_w(), rec_h(), cx, cy);
     } else {
         cur_size(&cw, &ch);
         swprintf_s(t, ARRAYSIZE(t), L"%d × %d  @ %d, %d", cw, ch, cx, cy);
@@ -531,7 +531,7 @@ void ui_repaint(void)
 
 void ui_update(void)
 {
-    SetDlgItemTextW(g_main, ID_REC, g_rec ? L"■ Stop" : L"● Rec");
+    SetDlgItemTextW(g_main, ID_REC, g_rec ? L"■ Stop" : (rec_busy() ? L"…" : L"● Rec"));
     tray_set(g_rec ? g_icoRec : g_icoIdle, g_rec ? T(S_STATUS_REC) : T(S_STATUS_READY));
     SendMessageW(g_main, WM_SETICON, ICON_SMALL, (LPARAM)(g_rec ? g_icoRec : g_icoIdle));
     if (g_rec) SetTimer(g_main, TIMER_UI, 500, NULL); else KillTimer(g_main, TIMER_UI);
@@ -1152,7 +1152,7 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l)
             case ID_SIZE:  base = T(S_TIP_SIZE); break;
             case ID_PICK:  base = T(S_TIP_PICK); break;
             case ID_CFG:   base = T(S_TIP_CFG); break;
-            case ID_PAUSE: base = rc.paused ? T(S_TIP_RESUME) : T(S_TIP_PAUSE); hkv = g_cfg.hkPause; break;
+            case ID_PAUSE: base = rec_paused() ? T(S_TIP_RESUME) : T(S_TIP_PAUSE); hkv = g_cfg.hkPause; break;
             case ID_BARE:  base = T(S_TIP_FRAME); break;
             case ID_CLOSE: base = T(S_TIP_HIDE); break;
             }
@@ -1275,6 +1275,7 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (w == TIMER_PICK)      { if (g_picking) pick_poll(); return 0; }
         if (w == TIMER_HOVER)     { hover_check(); return 0; }
         if (w == TIMER_COUNTDOWN) { shot_countdown_tick(); return 0; }
+        if (w == TIMER_STARTWD)   { rec_start_watchdog(); return 0; }
         update_title();
         return 0;
     case WM_HOTKEY:

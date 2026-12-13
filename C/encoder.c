@@ -1,6 +1,15 @@
 /*
  * encoder.c - Encodage Media Foundation (H.264 / HEVC, AAC) + capture audio
  *             système (WASAPI loopback) + microphone optionnel + rééchantillonnage
+ *
+ * Cycle de vie : chaque enregistrement possède sa propre session (REC alloué
+ * sur le tas, publiée sous g_csRec) passée aux threads. Un thread bloqué dans
+ * un appel pilote/MF ne partage plus d'état mutable avec l'enregistrement
+ * suivant : la session abandonnée est fui de manière maîtrisée (l'ancien
+ * partage global de `rc` pouvait au contraire corrompre l'enregistrement
+ * suivant et laisser le bouton Rec inerte). Le thread UI ne bloque jamais :
+ * rec_stop est non bloquant (arrêt différé au thread de démarrage) et un
+ * watchdog UI abandonne un démarrage qui ne répond pas.
  */
 #include "wincapture.h"
 
@@ -10,44 +19,93 @@ static const GUID MY_IID_IAudioClient         = { 0x1CB9AD4C, 0xDBFA, 0x4C32, { 
 static const GUID MY_IID_IAudioCaptureClient  = { 0xC8ADBD64, 0xE71E, 0x48A0, { 0xA4, 0xDE, 0x18, 0x5C, 0x39, 0x5C, 0xD3, 0x17 } };
 static const GUID MY_MFVideoFormat_HEVC       = { 0x43564548, 0x0000, 0x0010, { 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71 } };
 
-REC rc;
-static WCHAR g_recPath[MAX_PATH];
-static HANDLE g_startTh;
+#define JOIN_TIMEOUT_MS     15000   /* join des threads de capture */
+#define FINALIZE_TIMEOUT_MS 15000   /* Finalize du sink writer */
+#define STARTWD_TIMEOUT_MS  20000   /* watchdog du démarrage (UI) */
+#define QUIT_WAIT_MS        8000    /* attente à la fermeture de l'appli */
+
+static REC *g_rs;                          /* session publiée (sous g_csRec) */
+static CRITICAL_SECTION g_csRec;
+static INIT_ONCE g_csOnce = INIT_ONCE_STATIC_INIT;
+static volatile LONG g_recGen;             /* incrémenté par le watchdog UI */
+static volatile LONG g_stopReq;            /* arrêt demandé pendant le démarrage */
 static volatile LONG g_starting;
 static volatile LONG g_stopping;
 static HANDLE g_stopDone;
 
-UINT64 raw100(void)
+static void rec_teardown(REC *s);
+
+static BOOL CALLBACK cs_once(PINIT_ONCE o, PVOID p, PVOID *c)
+{
+    (void)o; (void)p; (void)c;
+    InitializeCriticalSection(&g_csRec);
+    g_stopDone = CreateEventW(NULL, TRUE, TRUE, NULL);
+    return TRUE;
+}
+
+void rec_init(void)
+{
+    InitOnceExecuteOnce(&g_csOnce, cs_once, NULL, NULL);
+}
+
+static REC *rec_swap_session(REC *ns)
+{
+    REC *old;
+    InitOnceExecuteOnce(&g_csOnce, cs_once, NULL, NULL);
+    EnterCriticalSection(&g_csRec);
+    old = g_rs; g_rs = ns;
+    LeaveCriticalSection(&g_csRec);
+    return old;
+}
+
+static REC *rec_get(void)
+{
+    REC *s;
+    InitOnceExecuteOnce(&g_csOnce, cs_once, NULL, NULL);
+    EnterCriticalSection(&g_csRec);
+    s = g_rs;
+    LeaveCriticalSection(&g_csRec);
+    return s;
+}
+
+BOOL rec_paused(void) { REC *s = rec_get(); return s ? s->paused : FALSE; }
+int rec_w(void)       { REC *s = rec_get(); return s ? s->w : 0; }
+int rec_h(void)       { REC *s = rec_get(); return s ? s->h : 0; }
+
+UINT64 raw100_s(REC *s)
 {
     LARGE_INTEGER t;
     QueryPerformanceCounter(&t);
-    return (UINT64)(t.QuadPart - rc.t0.QuadPart) * 10000000ULL / rc.freq.QuadPart;
+    return (UINT64)(t.QuadPart - s->t0.QuadPart) * 10000000ULL / s->freq.QuadPart;
 }
 
-UINT64 now100(void)
+UINT64 now100_s(REC *s)
 {
-    UINT64 r = raw100();
-    return rc.paused ? rc.pausedAt - rc.pausedSum : r - rc.pausedSum;
+    UINT64 r = raw100_s(s);
+    return s->paused ? s->pausedAt - s->pausedSum : r - s->pausedSum;
 }
 
-static void write_pcm(const int16_t *pcm, UINT32 frames)
+UINT64 raw100(void) { REC *s = rec_get(); return s ? raw100_s(s) : 0; }
+UINT64 now100(void) { REC *s = rec_get(); return s ? now100_s(s) : 0; }
+
+static void write_pcm(REC *s, const int16_t *pcm, UINT32 frames)
 {
-    DWORD bytes = frames * (DWORD)rc.ach * 2u;
-    IMFMediaBuffer *b = NULL; IMFSample *s = NULL; BYTE *d = NULL;
+    DWORD bytes = frames * (DWORD)s->ach * 2u;
+    IMFMediaBuffer *b = NULL; IMFSample *sp = NULL; BYTE *d = NULL;
     if (!frames) return;
     if (SUCCEEDED(MFCreateMemoryBuffer(bytes, &b)) && SUCCEEDED(IMFMediaBuffer_Lock(b, &d, NULL, NULL))) {
         if (pcm) memcpy(d, pcm, bytes); else memset(d, 0, bytes);
         IMFMediaBuffer_Unlock(b);
         IMFMediaBuffer_SetCurrentLength(b, bytes);
-        if (SUCCEEDED(MFCreateSample(&s))) {
-            IMFSample_AddBuffer(s, b);
-            IMFSample_SetSampleTime(s, (LONGLONG)(rc.aframes * 10000000ULL / (UINT64)rc.arate));
-            IMFSample_SetSampleDuration(s, (LONGLONG)((UINT64)frames * 10000000ULL / (UINT64)rc.arate));
-            IMFSinkWriter_WriteSample(rc.sw, rc.aidx, s);
+        if (SUCCEEDED(MFCreateSample(&sp))) {
+            IMFSample_AddBuffer(sp, b);
+            IMFSample_SetSampleTime(sp, (LONGLONG)(s->aframes * 10000000ULL / (UINT64)s->arate));
+            IMFSample_SetSampleDuration(sp, (LONGLONG)((UINT64)frames * 10000000ULL / (UINT64)s->arate));
+            IMFSinkWriter_WriteSample(s->sw, s->aidx, sp);
         }
     }
-    REL(s); REL(b);
-    rc.aframes += frames;
+    REL(sp); REL(b);
+    s->aframes += frames;
 }
 
 static float read_sample(const BYTE *data, UINT32 idx, int inCh, int ch, BOOL isFloat, BOOL silent)
@@ -91,142 +149,142 @@ static UINT32 convert_resample(const BYTE *data, UINT32 inFr, int inCh, int inRa
     return outFr;
 }
 
-DWORD WINAPI audio_thread(LPVOID unused)
+DWORD WINAPI audio_thread(LPVOID p)
 {
+    REC *s = (REC *)p;
     float *sysF = NULL, *micF = NULL, *micRing = NULL;
     int16_t *pcm = NULL;
     UINT32 tmpCap = 0, pcmCap = 0;
-    UINT32 ringCap = (UINT32)rc.arate, ringHead = 0, ringTail = 0, ringLen = 0;
+    UINT32 ringCap = (UINT32)s->arate, ringHead = 0, ringTail = 0, ringLen = 0;
     double sysPos = 0.0, micPos = 0.0;
-    (void)unused;
 
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
-    if (rc.micCap) {
-        micRing = (float *)calloc((size_t)ringCap * rc.ach, sizeof(float));
-        IAudioClient_Start(rc.micAc);
+    if (s->micCap) {
+        micRing = (float *)calloc((size_t)ringCap * s->ach, sizeof(float));
+        IAudioClient_Start(s->micAc);
     }
-    if (rc.cap) IAudioClient_Start(rc.ac);
+    if (s->cap) IAudioClient_Start(s->ac);
 
     do {
         UINT32 n = 0;
         /* 1) Drainer le microphone dans l'anneau float (ou directement en sortie si pas de loopback) */
-        if (rc.micCap) {
-            while (SUCCEEDED(IAudioCaptureClient_GetNextPacketSize(rc.micCap, &n)) && n) {
+        if (s->micCap) {
+            while (SUCCEEDED(IAudioCaptureClient_GetNextPacketSize(s->micCap, &n)) && n) {
                 BYTE *data; UINT32 fr, outFr; DWORD fl;
-                if (FAILED(IAudioCaptureClient_GetBuffer(rc.micCap, &data, &fr, &fl, NULL, NULL))) break;
-                UINT32 needOut = (UINT32)((UINT64)fr * (UINT64)rc.arate / (UINT64)rc.micRate) + 16;
+                if (FAILED(IAudioCaptureClient_GetBuffer(s->micCap, &data, &fr, &fl, NULL, NULL))) break;
+                UINT32 needOut = (UINT32)((UINT64)fr * (UINT64)s->arate / (UINT64)s->micRate) + 16;
                 if (needOut > tmpCap) {
-                    sysF = (float *)realloc(sysF, (size_t)needOut * rc.ach * sizeof(float));
-                    micF = (float *)realloc(micF, (size_t)needOut * rc.ach * sizeof(float));
+                    sysF = (float *)realloc(sysF, (size_t)needOut * s->ach * sizeof(float));
+                    micF = (float *)realloc(micF, (size_t)needOut * s->ach * sizeof(float));
                     tmpCap = needOut;
                 }
-                if (micF && !rc.paused && now100() >= rc.muteUntil) {
-                    outFr = convert_resample(data, fr, rc.micCh, rc.micRate, rc.micFloat,
+                if (micF && !s->paused && now100_s(s) >= s->muteUntil) {
+                    outFr = convert_resample(data, fr, s->micCh, s->micRate, s->micFloat,
                                              (fl & AUDCLNT_BUFFERFLAGS_SILENT) != 0,
-                                             micF, tmpCap, rc.ach, rc.arate, &micPos);
-                    if (rc.cap && micRing) {
+                                             micF, tmpCap, s->ach, s->arate, &micPos);
+                    if (s->cap && micRing) {
                         for (UINT32 i = 0; i < outFr; i++) {
                             if (ringLen == ringCap) {
                                 ringHead = (ringHead + 1) % ringCap;
                                 ringLen--;
                             }
-                            for (int c = 0; c < rc.ach; c++)
-                                micRing[ringTail * rc.ach + c] = micF[i * rc.ach + c];
+                            for (int c = 0; c < s->ach; c++)
+                                micRing[ringTail * s->ach + c] = micF[i * s->ach + c];
                             ringTail = (ringTail + 1) % ringCap;
                             ringLen++;
                         }
                     } else if (outFr) {
-                        if (outFr > pcmCap) { pcm = (int16_t *)realloc(pcm, (size_t)outFr * rc.ach * 2); if (pcm) pcmCap = outFr; }
+                        if (outFr > pcmCap) { pcm = (int16_t *)realloc(pcm, (size_t)outFr * s->ach * 2); if (pcm) pcmCap = outFr; }
                         if (pcm) {
-                            for (UINT32 i = 0; i < outFr * (UINT32)rc.ach; i++) {
+                            for (UINT32 i = 0; i < outFr * (UINT32)s->ach; i++) {
                                 float v = micF[i];
                                 if (v > 1.f) v = 1.f; else if (v < -1.f) v = -1.f;
                                 pcm[i] = (int16_t)(v * 32767.0f);
                             }
-                            write_pcm(pcm, outFr);
+                            write_pcm(s, pcm, outFr);
                         }
                     }
                 }
-                IAudioCaptureClient_ReleaseBuffer(rc.micCap, fr);
+                IAudioCaptureClient_ReleaseBuffer(s->micCap, fr);
             }
         }
 
         /* 2) Drainer l'audio système (loopback) + mixer avec le micro */
-        if (rc.cap) {
-            while (SUCCEEDED(IAudioCaptureClient_GetNextPacketSize(rc.cap, &n)) && n) {
+        if (s->cap) {
+            while (SUCCEEDED(IAudioCaptureClient_GetNextPacketSize(s->cap, &n)) && n) {
                 BYTE *data; UINT32 fr, outFr; DWORD fl;
-                if (FAILED(IAudioCaptureClient_GetBuffer(rc.cap, &data, &fr, &fl, NULL, NULL))) break;
-                UINT32 needOut = (UINT32)((UINT64)fr * (UINT64)rc.arate / (UINT64)rc.sysRate) + 16;
+                if (FAILED(IAudioCaptureClient_GetBuffer(s->cap, &data, &fr, &fl, NULL, NULL))) break;
+                UINT32 needOut = (UINT32)((UINT64)fr * (UINT64)s->arate / (UINT64)s->sysRate) + 16;
                 if (needOut > tmpCap) {
-                    sysF = (float *)realloc(sysF, (size_t)needOut * rc.ach * sizeof(float));
-                    micF = (float *)realloc(micF, (size_t)needOut * rc.ach * sizeof(float));
+                    sysF = (float *)realloc(sysF, (size_t)needOut * s->ach * sizeof(float));
+                    micF = (float *)realloc(micF, (size_t)needOut * s->ach * sizeof(float));
                     tmpCap = needOut;
                 }
-                if (sysF && !rc.paused && now100() >= rc.muteUntil) {
-                    outFr = convert_resample(data, fr, rc.sysCh, rc.sysRate, rc.sysFloat,
+                if (sysF && !s->paused && now100_s(s) >= s->muteUntil) {
+                    outFr = convert_resample(data, fr, s->sysCh, s->sysRate, s->sysFloat,
                                              (fl & AUDCLNT_BUFFERFLAGS_SILENT) != 0,
-                                             sysF, tmpCap, rc.ach, rc.arate, &sysPos);
-                    if (outFr > pcmCap) { pcm = (int16_t *)realloc(pcm, (size_t)outFr * rc.ach * 2); if (pcm) pcmCap = outFr; }
+                                             sysF, tmpCap, s->ach, s->arate, &sysPos);
+                    if (outFr > pcmCap) { pcm = (int16_t *)realloc(pcm, (size_t)outFr * s->ach * 2); if (pcm) pcmCap = outFr; }
                     if (pcm && outFr) {
                         for (UINT32 i = 0; i < outFr; i++) {
                             BOOL haveMic = micRing && ringLen > 0;
-                            for (int c = 0; c < rc.ach; c++) {
-                                float v = sysF[i * rc.ach + c];
-                                if (haveMic) v += micRing[ringHead * rc.ach + c];
+                            for (int c = 0; c < s->ach; c++) {
+                                float v = sysF[i * s->ach + c];
+                                if (haveMic) v += micRing[ringHead * s->ach + c];
                                 if (v > 1.f) v = 1.f; else if (v < -1.f) v = -1.f;
-                                pcm[i * rc.ach + c] = (int16_t)(v * 32767.0f);
+                                pcm[i * s->ach + c] = (int16_t)(v * 32767.0f);
                             }
                             if (haveMic) { ringHead = (ringHead + 1) % ringCap; ringLen--; }
                         }
-                        write_pcm(pcm, outFr);
+                        write_pcm(s, pcm, outFr);
                     }
                 }
-                IAudioCaptureClient_ReleaseBuffer(rc.cap, fr);
+                IAudioCaptureClient_ReleaseBuffer(s->cap, fr);
             }
         }
 
         /* 3) Combler les périodes de silence WASAPI (ou utiliser le micro en attente) */
         for (;;) {
-            UINT64 expected = now100() * (UINT64)rc.arate / 10000000ULL;
+            UINT64 expected = now100_s(s) * (UINT64)s->arate / 10000000ULL;
             UINT32 chunk;
-            if (expected <= rc.aframes + (UINT64)(rc.arate / 10)) break;
-            chunk = (UINT32)(expected - rc.aframes);
+            if (expected <= s->aframes + (UINT64)(s->arate / 10)) break;
+            chunk = (UINT32)(expected - s->aframes);
             if (chunk > 4800) chunk = 4800;
             if (micRing && ringLen > 0) {
-                if (chunk > pcmCap) { pcm = (int16_t *)realloc(pcm, (size_t)chunk * rc.ach * 2); if (pcm) pcmCap = chunk; }
+                if (chunk > pcmCap) { pcm = (int16_t *)realloc(pcm, (size_t)chunk * s->ach * 2); if (pcm) pcmCap = chunk; }
                 if (pcm) {
                     for (UINT32 i = 0; i < chunk; i++) {
                         BOOL haveMic = ringLen > 0;
-                        for (int c = 0; c < rc.ach; c++) {
-                            float v = haveMic ? micRing[ringHead * rc.ach + c] : 0.f;
+                        for (int c = 0; c < s->ach; c++) {
+                            float v = haveMic ? micRing[ringHead * s->ach + c] : 0.f;
                             if (v > 1.f) v = 1.f; else if (v < -1.f) v = -1.f;
-                            pcm[i * rc.ach + c] = (int16_t)(v * 32767.0f);
+                            pcm[i * s->ach + c] = (int16_t)(v * 32767.0f);
                         }
                         if (haveMic) { ringHead = (ringHead + 1) % ringCap; ringLen--; }
                     }
-                    write_pcm(pcm, chunk);
+                    write_pcm(s, pcm, chunk);
                 } else {
-                    write_pcm(NULL, chunk);
+                    write_pcm(s, NULL, chunk);
                 }
             } else {
-                write_pcm(NULL, chunk);
+                write_pcm(s, NULL, chunk);
             }
         }
-    } while (WaitForSingleObject(rc.stopEv, 10) == WAIT_TIMEOUT);
+    } while (WaitForSingleObject(s->stopEv, 10) == WAIT_TIMEOUT);
 
-    if (rc.ac)    IAudioClient_Stop(rc.ac);
-    if (rc.micAc) IAudioClient_Stop(rc.micAc);
+    if (s->ac)    IAudioClient_Stop(s->ac);
+    if (s->micAc) IAudioClient_Stop(s->micAc);
     free(sysF); free(micF); free(micRing); free(pcm);
     CoUninitialize();
     return 0;
 }
 
-void audio_close(void)
+void audio_close(REC *s)
 {
-    REL(rc.cap); REL(rc.ac);
-    if (rc.wfx) { CoTaskMemFree(rc.wfx); rc.wfx = NULL; }
-    REL(rc.micCap); REL(rc.micAc);
-    if (rc.micWfx) { CoTaskMemFree(rc.micWfx); rc.micWfx = NULL; }
+    REL(s->cap); REL(s->ac);
+    if (s->wfx) { CoTaskMemFree(s->wfx); s->wfx = NULL; }
+    REL(s->micCap); REL(s->micAc);
+    if (s->micWfx) { CoTaskMemFree(s->micWfx); s->micWfx = NULL; }
 }
 
 static BOOL open_endpoint(IMMDeviceEnumerator *en, EDataFlow flow, DWORD flags,
@@ -253,7 +311,7 @@ static BOOL open_endpoint(IMMDeviceEnumerator *en, EDataFlow flow, DWORD flags,
     return ok;
 }
 
-BOOL audio_open(void)
+BOOL audio_open(REC *s)
 {
     IMMDeviceEnumerator *en = NULL;
     BOOL sysOk = FALSE, micOk = FALSE;
@@ -261,19 +319,19 @@ BOOL audio_open(void)
                                 &MY_IID_IMMDeviceEnumerator, (void **)&en))) return FALSE;
     if (g_cfg.audio)
         sysOk = open_endpoint(en, eRender, AUDCLNT_STREAMFLAGS_LOOPBACK,
-                              &rc.ac, &rc.cap, &rc.wfx, &rc.sysRate, &rc.sysCh, &rc.sysFloat);
+                              &s->ac, &s->cap, &s->wfx, &s->sysRate, &s->sysCh, &s->sysFloat);
     if (g_cfg.mic)
         micOk = open_endpoint(en, eCapture, 0,
-                              &rc.micAc, &rc.micCap, &rc.micWfx, &rc.micRate, &rc.micCh, &rc.micFloat);
+                              &s->micAc, &s->micCap, &s->micWfx, &s->micRate, &s->micCh, &s->micFloat);
     REL(en);
-    if (!sysOk && !micOk) { audio_close(); return FALSE; }
+    if (!sysOk && !micOk) { audio_close(s); return FALSE; }
     {
-        int baseRate = sysOk ? rc.sysRate : rc.micRate;
-        int baseCh   = sysOk ? rc.sysCh   : rc.micCh;
+        int baseRate = sysOk ? s->sysRate : s->micRate;
+        int baseCh   = sysOk ? s->sysCh   : s->micCh;
         /* Media Foundation AAC n'accepte que 44.1 ou 48 kHz : tout autre taux est rééchantillonné en 48 kHz */
-        rc.arate = (baseRate == 44100 || baseRate == 48000) ? baseRate : 48000;
-        rc.ach   = baseCh;
-        if (sysOk && micOk && rc.micCh > rc.ach) rc.ach = 2;
+        s->arate = (baseRate == 44100 || baseRate == 48000) ? baseRate : 48000;
+        s->ach   = baseCh;
+        if (sysOk && micOk && s->micCh > s->ach) s->ach = 2;
     }
     return TRUE;
 }
@@ -292,23 +350,23 @@ IMFMediaType *vtype(const GUID *sub, int w, int h, int fps, int kbps)
     return t;
 }
 
-static IMFMediaType *atype(BOOL aac)
+static IMFMediaType *atype(REC *s, BOOL aac)
 {
     IMFMediaType *t = NULL;
-    int bps = aac ? g_cfg.akbps * 125 : rc.arate * rc.ach * 2;
-    if (aac && rc.ach == 1 && bps > 12000) bps = 12000;
+    int bps = aac ? g_cfg.akbps * 125 : s->arate * s->ach * 2;
+    if (aac && s->ach == 1 && bps > 12000) bps = 12000;
     if (FAILED(MFCreateMediaType(&t))) return NULL;
     IMFMediaType_SetGUID(t, &MF_MT_MAJOR_TYPE, &MFMediaType_Audio);
     IMFMediaType_SetGUID(t, &MF_MT_SUBTYPE, aac ? &MFAudioFormat_AAC : &MFAudioFormat_PCM);
     IMFMediaType_SetUINT32(t, &MF_MT_AUDIO_BITS_PER_SAMPLE, 16);
-    IMFMediaType_SetUINT32(t, &MF_MT_AUDIO_SAMPLES_PER_SECOND, rc.arate);
-    IMFMediaType_SetUINT32(t, &MF_MT_AUDIO_NUM_CHANNELS, rc.ach);
+    IMFMediaType_SetUINT32(t, &MF_MT_AUDIO_SAMPLES_PER_SECOND, s->arate);
+    IMFMediaType_SetUINT32(t, &MF_MT_AUDIO_NUM_CHANNELS, s->ach);
     IMFMediaType_SetUINT32(t, &MF_MT_AUDIO_AVG_BYTES_PER_SECOND, bps);
     if (aac) {
         IMFMediaType_SetUINT32(t, &MF_MT_AAC_PAYLOAD_TYPE, 0);
         IMFMediaType_SetUINT32(t, &MF_MT_AAC_AUDIO_PROFILE_LEVEL_INDICATION, 0x29);
     } else {
-        IMFMediaType_SetUINT32(t, &MF_MT_AUDIO_BLOCK_ALIGNMENT, rc.ach * 2);
+        IMFMediaType_SetUINT32(t, &MF_MT_AUDIO_BLOCK_ALIGNMENT, s->ach * 2);
     }
     return t;
 }
@@ -349,7 +407,7 @@ static BOOL capi_u8(void *ca, const GUID *key, ULONGLONG val)
     return vt->SetValue(ca, key, &v) == S_OK;
 }
 
-static void apply_qp(void)
+static void apply_qp(REC *s)
 {
     void *ca = NULL; CAPIVTBL *vt; BOOL ok = FALSE;
     int qi = g_cfg.qpI, qp = g_cfg.qpP, qb = g_cfg.qpB, lo, hi, avg;
@@ -361,7 +419,7 @@ static void apply_qp(void)
     hi = qi > qp ? qi : qp; if (qb > hi) hi = qb;
     avg = (qi + qp + qb) / 3;
 
-    if (FAILED(IMFSinkWriter_GetServiceForStream(rc.sw, rc.vidx, &GUID_NULL, &MY_IID_ICodecAPI, &ca)) || !ca) {
+    if (FAILED(IMFSinkWriter_GetServiceForStream(s->sw, s->vidx, &GUID_NULL, &MY_IID_ICodecAPI, &ca)) || !ca) {
         balloon(T(S_QP_UNSUP_T), T(S_QP_UNSUP_M));
         return;
     }
@@ -384,11 +442,7 @@ static void apply_qp(void)
     vt->Release(ca);
 }
 
-/* Note : gpu_mgr est accédé via extern si nécessaire ? gpu_init est dans capture.c -> passons D3D manager via sink_open param ou getter */
-static void *g_sink_d3dmgr = NULL;
-void encoder_set_d3d_manager(void *mgr) { g_sink_d3dmgr = mgr; }
-
-HRESULT sink_open(const WCHAR *path, int w, int h, BOOL gpuMode)
+HRESULT sink_open(REC *s, const WCHAR *path, int w, int h, BOOL gpuMode, void *d3dMgr)
 {
     IMFAttributes *at = NULL; IMFMediaType *t = NULL; HRESULT hr;
     hr = MFCreateAttributes(&at, 4);
@@ -400,176 +454,272 @@ HRESULT sink_open(const WCHAR *path, int w, int h, BOOL gpuMode)
         hr = IMFAttributes_SetGUID(at, &MF_TRANSCODE_CONTAINERTYPE, &MFTranscodeContainerType_MPEG2);
         if (FAILED(hr)) { REL(at); return hr; }
     }
-    if (gpuMode && g_sink_d3dmgr)
-        IMFAttributes_SetUnknown(at, &MF_SINK_WRITER_D3D_MANAGER, (IUnknown *)g_sink_d3dmgr);
-    hr = MFCreateSinkWriterFromURL(path, NULL, at, &rc.sw);
+    if (gpuMode && d3dMgr)
+        IMFAttributes_SetUnknown(at, &MF_SINK_WRITER_D3D_MANAGER, (IUnknown *)d3dMgr);
+    hr = MFCreateSinkWriterFromURL(path, NULL, at, &s->sw);
     REL(at);
     if (FAILED(hr)) return hr;
 
-    t = vtype(g_cfg.vcodec ? &MY_MFVideoFormat_HEVC : &MFVideoFormat_H264, w, h, rc.fps, g_cfg.vkbps);
-    hr = t ? IMFSinkWriter_AddStream(rc.sw, t, &rc.vidx) : E_FAIL;
+    t = vtype(g_cfg.vcodec ? &MY_MFVideoFormat_HEVC : &MFVideoFormat_H264, w, h, s->fps, g_cfg.vkbps);
+    hr = t ? IMFSinkWriter_AddStream(s->sw, t, &s->vidx) : E_FAIL;
     REL(t);
     if (FAILED(hr)) return hr;
 
-    t = vtype(gpuMode ? &MFVideoFormat_NV12 : &MFVideoFormat_RGB32, w, h, rc.fps, 0);
+    t = vtype(gpuMode ? &MFVideoFormat_NV12 : &MFVideoFormat_RGB32, w, h, s->fps, 0);
     if (t && gpuMode) {
         IMFMediaType_SetUINT32(t, &MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709);
         IMFMediaType_SetUINT32(t, &MF_MT_VIDEO_NOMINAL_RANGE, MFNominalRange_16_235);
     }
-    hr = t ? IMFSinkWriter_SetInputMediaType(rc.sw, rc.vidx, t, NULL) : E_FAIL;
+    hr = t ? IMFSinkWriter_SetInputMediaType(s->sw, s->vidx, t, NULL) : E_FAIL;
     REL(t);
-    if (SUCCEEDED(hr)) apply_qp();
+    if (SUCCEEDED(hr)) apply_qp(s);
     return hr;
+}
+
+static void gpu_fallback_balloon(const WCHAR *stage)
+{
+    WCHAR fb[160];
+    swprintf_s(fb, ARRAYSIZE(fb), L"%s (%s)", T(S_GPU_FB_M), stage);
+    balloon(T(S_GPU_FB_T), fb);
 }
 
 void rec_start(void)
 {
-    RECT r; IMFMediaType *t = NULL; HRESULT hr; int w, h, w0, h0; BOOL useGpu = FALSE;
+    REC *s, *old; RECT r; IMFMediaType *t = NULL; HRESULT hr;
+    int w, h, w0, h0; BOOL useGpu = FALSE; LONG myGen = g_recGen;
 
-    if (g_rec) return;
+    old = rec_swap_session(NULL);
+    if (old) {
+        /* Session proprement terminée : libérable. Sinon (abandon) des threads
+         * parqués la référencent encore : fuite maîtrisée, on n'y touche plus. */
+        if (old->clean) free(old);
+    }
+    s = (REC *)calloc(1, sizeof(REC));
+    if (!s) { PostMessageW(g_main, WM_RECFAIL, 0, 0); return; }
+
     get_region(&r);
     w0 = w = (r.right - r.left) & ~1; h0 = h = (r.bottom - r.top) & ~1;
     if (w < 128 || h < 72) {
+        free(s);
         MessageBoxW(g_main, T(S_TOO_SMALL), T(S_APP), MB_ICONWARNING);
+        PostMessageW(g_main, WM_RECREADY, 0, 0);
         return;
     }
-    ZeroMemory(&rc, sizeof rc);
-    rc.fps = g_cfg.fps; rc.cursor = g_cfg.cursor; rc.vfr = g_cfg.vfr; rc.clicks = g_cfg.clicks;
+    s->fps = g_cfg.fps; s->cursor = g_cfg.cursor; s->vfr = g_cfg.vfr; s->clicks = g_cfg.clicks;
 
+    if (g_recGen != myGen) { free(s); return; }   /* abandonné avant toute ressource */
     if (g_cfg.gpu) {
-        if (gpu_init(&w, &h, rc.fps)) useGpu = TRUE;
-        else balloon(T(S_GPU_FB_T), T(S_GPU_FB_M));
+        if (gpu_init(s, &w, &h, s->fps)) useGpu = TRUE;
+        else gpu_fallback_balloon(gpu_fail_stage());
     }
-    rc.w = w; rc.h = h; rc.gpu = useGpu;
+    s->w = w; s->h = h; s->gpu = useGpu;
 
     if (g_cfg.audio || g_cfg.mic) {
-        if (audio_open()) rc.hasAudio = TRUE;
+        if (audio_open(s)) s->hasAudio = TRUE;
         else balloon(T(S_AUDIO_T), T(S_AUDIO_M));
     }
 
-    make_path(TRUE, g_cfg.container == 1 ? L"ts" : L"mp4", g_recPath);
+    if (g_recGen != myGen) {   /* abandonné pendant gpu/audio : rien sur disque, démontage privé */
+        if (s->stopEv) SetEvent(s->stopEv);
+        rec_teardown(s);
+        free(s);
+        return;
+    }
 
-    hr = sink_open(g_recPath, w, h, useGpu);
+    make_path(TRUE, g_cfg.container == 1 ? L"ts" : L"mp4", s->path);
+
+    hr = sink_open(s, s->path, w, h, useGpu, useGpu ? (void *)s->gc.mgr : NULL);
     if (FAILED(hr) && useGpu) {
-        REL(rc.sw);
-        gpu_free();
+        REL(s->sw);
+        gpu_free(s);
         useGpu = FALSE;
         w = w0; h = h0;
-        rc.w = w; rc.h = h; rc.gpu = FALSE;
-        balloon(T(S_GPU_FB_T), T(S_GPU_FB_M));
-        hr = sink_open(g_recPath, w, h, FALSE);
+        s->w = w; s->h = h; s->gpu = FALSE;
+        gpu_fallback_balloon(L"sink writer");
+        hr = sink_open(s, s->path, w, h, FALSE, NULL);
     }
     if (FAILED(hr)) goto fail;
 
-    if (rc.hasAudio) {
-        t = atype(TRUE);
-        hr = t ? IMFSinkWriter_AddStream(rc.sw, t, &rc.aidx) : E_FAIL;
+    if (s->hasAudio) {
+        t = atype(s, TRUE);
+        hr = t ? IMFSinkWriter_AddStream(s->sw, t, &s->aidx) : E_FAIL;
         REL(t);
         if (FAILED(hr)) goto fail;
-        t = atype(FALSE);
-        hr = t ? IMFSinkWriter_SetInputMediaType(rc.sw, rc.aidx, t, NULL) : E_FAIL;
+        t = atype(s, FALSE);
+        hr = t ? IMFSinkWriter_SetInputMediaType(s->sw, s->aidx, t, NULL) : E_FAIL;
         REL(t);
         if (FAILED(hr)) goto fail;
     }
 
-    hr = IMFSinkWriter_BeginWriting(rc.sw);
+    hr = IMFSinkWriter_BeginWriting(s->sw);
     if (FAILED(hr)) goto fail;
 
-    QueryPerformanceFrequency(&rc.freq);
-    QueryPerformanceCounter(&rc.t0);
-    rc.muteUntil = sound_len100(g_cfg.soundRec, g_soundRecPath);
+    QueryPerformanceFrequency(&s->freq);
+    QueryPerformanceCounter(&s->t0);
+    s->muteUntil = sound_len100(g_cfg.soundRec, g_soundRecPath);
     play_rec_sound();
-    rc.stopEv = CreateEventW(NULL, TRUE, FALSE, NULL);
-    rc.vth = CreateThread(NULL, 0, rc.gpu ? video_thread_gpu : video_thread, NULL, 0, NULL);
-    if (rc.hasAudio) rc.ath = CreateThread(NULL, 0, audio_thread, NULL, 0, NULL);
+    s->stopEv = CreateEventW(NULL, TRUE, FALSE, NULL);
+    s->vth = CreateThread(NULL, 0, s->gpu ? video_thread_gpu : video_thread, s, 0, NULL);
+    if (s->hasAudio) s->ath = CreateThread(NULL, 0, audio_thread, s, 0, NULL);
+
+    /* Point d'engagement : publier la session seulement si le cycle n'a pas
+     * été abandonné entre-temps par le watchdog. Sinon, démontage immédiat
+     * de cette session privée sans toucher aux globals. */
+    if (g_recGen != myGen) {
+        if (s->stopEv) SetEvent(s->stopEv);
+        rec_teardown(s);
+        free(s);
+        return;
+    }
+    rec_swap_session(s);
     g_rec = TRUE;
     PostMessageW(g_main, WM_RECREADY, 0, 0);
     return;
 
 fail:
-    REL(rc.sw);
-    gpu_free();
-    audio_close();
-    DeleteFileW(g_recPath);
-    PostMessageW(g_main, WM_RECFAIL, 0, 0);
+    REL(s->sw);
+    gpu_free(s);
+    audio_close(s);
+    if (s->stopEv) CloseHandle(s->stopEv);
+    DeleteFileW(s->path);
+    free(s);
+    if (g_recGen == myGen)          /* un cycle abandonné ne notifie pas */
+        PostMessageW(g_main, WM_RECFAIL, 0, 0);
 }
 
-static void rec_finish(void)
+/* Finalize sur un thread auxiliaire : s'il se bloque, le stop thread attend
+ * une durée bornée puis abandonne (fuite maîtrisée, l'auxiliaire garde la
+ * référence du writer — jamais de use-after-free). */
+static DWORD WINAPI finalize_th(LPVOID p)
 {
-    HANDLE h[2]; int n = 0; BOOL ok; int i;
-    if (rc.vth) h[n++] = rc.vth;
-    if (rc.ath) h[n++] = rc.ath;
-    ok = (n == 0) || WaitForMultipleObjects(n, h, TRUE, 10000) != WAIT_TIMEOUT;
-    if (ok) {
+    IMFSinkWriter_Finalize((IMFSinkWriter *)p);
+    return 0;
+}
+
+/* Démontage d'une session (thread worker). Ne touche à aucun global d'état :
+ * sûr même si la session a été abandonnée. En cas de blocage (thread de
+ * capture ou Finalize), fuite maîtrisée et signalisation à l'utilisateur. */
+static void rec_teardown(REC *s)
+{
+    HANDLE h[2]; int n = 0; int i;
+    if (s->vth) h[n++] = s->vth;
+    if (s->ath) h[n++] = s->ath;
+    if (n > 0 && WaitForMultipleObjects(n, h, TRUE, JOIN_TIMEOUT_MS) == WAIT_TIMEOUT) {
         for (i = 0; i < n; i++) CloseHandle(h[i]);
-        rc.vth = rc.ath = NULL;
-        play_rec_sound();
-        IMFSinkWriter_Finalize(rc.sw);
-        REL(rc.sw);
-        gpu_free();
-        audio_close();
-        CloseHandle(rc.stopEv);
+        s->vth = s->ath = NULL;
+        s->clean = FALSE;
+        balloon(T(S_STUCK_STOP_T), T(S_STUCK_STOP_M));
+        return;
     }
-    wcsncpy_s(g_lastFile, ARRAYSIZE(g_lastFile), g_recPath, _TRUNCATE);
+    for (i = 0; i < n; i++) CloseHandle(h[i]);
+    s->vth = s->ath = NULL;
+    play_rec_sound();
+    if (s->sw) {
+        HANDLE ft = CreateThread(NULL, 0, finalize_th, s->sw, 0, NULL);
+        if (ft) {
+            if (WaitForSingleObject(ft, FINALIZE_TIMEOUT_MS) == WAIT_TIMEOUT) {
+                CloseHandle(ft);
+                s->sw = NULL;
+                s->clean = FALSE;
+                balloon(T(S_STUCK_STOP_T), T(S_STUCK_STOP_M));
+                return;
+            }
+            CloseHandle(ft);
+        } else {
+            IMFSinkWriter_Finalize(s->sw);
+        }
+        REL(s->sw);
+        s->sw = NULL;
+    }
+    gpu_free(s);
+    audio_close(s);
+    if (s->stopEv) { CloseHandle(s->stopEv); s->stopEv = NULL; }
+    s->clean = TRUE;
+}
+
+static void rec_finish(REC *s)
+{
+    rec_teardown(s);
+    if (s->clean)
+        wcsncpy_s(g_lastFile, ARRAYSIZE(g_lastFile), s->path, _TRUNCATE);
     InterlockedExchange(&g_stopping, 0);
     if (g_stopDone) SetEvent(g_stopDone);
     PostMessageW(g_main, WM_RECREADY, 0, 0);
 }
 
-static DWORD WINAPI rec_stop_thread(LPVOID unused)
+static DWORD WINAPI rec_stop_thread(LPVOID p)
 {
-    (void)unused;
-    rec_finish();
+    rec_finish((REC *)p);
     return 0;
 }
 
+/* Non bloquant, n'importe quel thread (UI incluse). Si un démarrage est en
+ * cours, l'arrêt est différé : le thread de démarrage l'exécutera lui-même. */
 void rec_stop(void)
 {
-    HANDLE st = (HANDLE)InterlockedExchangePointer(&g_startTh, NULL);
-    if (st) { WaitForSingleObject(st, 10000); CloseHandle(st); }
-    if (!g_rec) return;
-    SetEvent(rc.stopEv);
-    g_rec = FALSE;
-    ui_update();
-    if (InterlockedExchange(&g_stopping, 1)) return;
-    if (!g_stopDone) g_stopDone = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (g_stopDone) ResetEvent(g_stopDone);
-    if (CreateThread(NULL, 0, rec_stop_thread, NULL, 0, NULL) == NULL)
-        rec_finish();
+    REC *s = rec_get();
+    HANDLE th;
+    if (s && g_rec) {
+        SetEvent(s->stopEv);
+        g_rec = FALSE;
+        if (InterlockedExchange(&g_stopping, 1)) return;
+        if (g_stopDone) ResetEvent(g_stopDone);
+        th = CreateThread(NULL, 0, rec_stop_thread, s, 0, NULL);
+        if (th) CloseHandle(th);
+        else rec_finish(s);
+        PostMessageW(g_main, WM_RECREADY, 0, 0);
+        return;
+    }
+    if (g_starting) InterlockedExchange(&g_stopReq, 1);
 }
 
 void rec_stop_wait(void)
 {
-    if (g_stopDone) WaitForSingleObject(g_stopDone, 15000);
+    if (g_stopDone) WaitForSingleObject(g_stopDone, QUIT_WAIT_MS);
 }
 
 void rec_pause_toggle(void)
 {
-    if (!g_rec) return;
-    if (!rc.paused) { rc.pausedAt = raw100(); rc.paused = TRUE; }
-    else            { rc.pausedSum += raw100() - rc.pausedAt; rc.paused = FALSE; }
+    REC *s = rec_get();
+    if (!s || !g_rec) return;
+    if (!s->paused) { s->pausedAt = raw100_s(s); s->paused = TRUE; }
+    else            { s->pausedSum += raw100_s(s) - s->pausedAt; s->paused = FALSE; }
     ui_repaint();
     InvalidateRect(GetDlgItem(g_main, ID_PAUSE), NULL, TRUE);
     update_title();
 }
 
+/* Watchdog UI : le démarrage ne répond toujours pas après le délai -> abandon
+ * maîtrisé. Le thread de démarrage (parqué dans un appel pilote/MF) détectera
+ * le changement de génération à ses points de contrôle et démontera sa session
+ * privée sans toucher aux globals. */
+void rec_start_watchdog(void)
+{
+    if (!g_starting) { KillTimer(g_main, TIMER_STARTWD); return; }
+    KillTimer(g_main, TIMER_STARTWD);
+    InterlockedIncrement(&g_recGen);
+    InterlockedExchange(&g_starting, 0);
+    balloon(T(S_STUCK_START_T), T(S_STUCK_START_M));
+    ui_update();
+}
+
 static DWORD WINAPI rec_start_thread(LPVOID unused)
 {
     (void)unused;
+    if (g_stopDone) ResetEvent(g_stopDone);
     rec_start();
     InterlockedExchange(&g_starting, 0);
-    {
-        HANDLE th = (HANDLE)InterlockedExchangePointer(&g_startTh, NULL);
-        if (th) CloseHandle(th);
-    }
+    KillTimer(g_main, TIMER_STARTWD);
+    if (g_stopDone) SetEvent(g_stopDone);
+    if (InterlockedExchange(&g_stopReq, 0) && g_rec) rec_stop();
     return 0;
 }
 
 void toggle_rec(void)
 {
-    RECT r; int w, h;
+    RECT r; int w, h; HANDLE th;
     if (g_rec) { rec_stop(); return; }
-    if (g_stopping) return;
+    if (g_stopping || g_starting) return;
     get_region(&r);
     w = (r.right - r.left) & ~1; h = (r.bottom - r.top) & ~1;
     if (w < 128 || h < 72) {
@@ -577,6 +727,20 @@ void toggle_rec(void)
         return;
     }
     if (InterlockedCompareExchange(&g_starting, 1, 0)) return;
-    g_startTh = CreateThread(NULL, 0, rec_start_thread, NULL, 0, NULL);
-    if (!g_startTh) { InterlockedExchange(&g_starting, 0); rec_start(); }
+    InterlockedExchange(&g_stopReq, 0);
+    rec_init();
+    th = CreateThread(NULL, 0, rec_start_thread, NULL, 0, NULL);
+    if (th) {
+        CloseHandle(th);
+        SetTimer(g_main, TIMER_STARTWD, STARTWD_TIMEOUT_MS, NULL);
+    } else {
+        InterlockedExchange(&g_starting, 0);
+        rec_start();
+    }
+    ui_update();
+}
+
+BOOL rec_busy(void)
+{
+    return g_starting != 0 || g_stopping != 0;
 }
