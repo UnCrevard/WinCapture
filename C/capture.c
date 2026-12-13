@@ -718,18 +718,18 @@ static BOOL gpu_draw_clicks(REC *s, GPUCAP *g, BOOL compReady, UINT64 now)
 
 static IMFSample *gpu_frame(REC *s, GPUCAP *g, BOOL withCursor, UINT64 now)
 {
-    IMFSample *s = NULL; IMFMediaBuffer *mb = NULL; IMFDXGIBuffer *db = NULL; ID3D11Texture2D *tex = NULL;
+    IMFSample *sp = NULL; IMFMediaBuffer *mb = NULL; IMFDXGIBuffer *db = NULL; ID3D11Texture2D *tex = NULL;
     ID3D11VideoProcessorOutputView *ov = NULL; ID3D11VideoProcessorInputView *in;
     D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC od; D3D11_VIDEO_PROCESSOR_STREAM st; D3D11_BOX box;
     BOOL ok = FALSE, compReady; int tries;
 
     for (tries = 0; tries < 25; tries++) {
-        if (SUCCEEDED(IMFVideoSampleAllocatorEx_AllocateSample(g->alloc, &s)) && s) break;
-        s = NULL;
+        if (SUCCEEDED(IMFVideoSampleAllocatorEx_AllocateSample(g->alloc, &sp)) && sp) break;
+        sp = NULL;
         Sleep(2);
     }
-    if (!s) return NULL;
-    if (FAILED(IMFSample_GetBufferByIndex(s, 0, &mb))) goto done;
+    if (!sp) return NULL;
+    if (FAILED(IMFSample_GetBufferByIndex(sp, 0, &mb))) goto done;
     if (FAILED(IMFMediaBuffer_QueryInterface(mb, &MY_IID_IMFDXGIBuffer, (void **)&db))) goto done;
     if (FAILED(IMFDXGIBuffer_GetResource(db, &MY_IID_ID3D11Texture2D, (void **)&tex))) goto done;
 
@@ -762,8 +762,8 @@ static IMFSample *gpu_frame(REC *s, GPUCAP *g, BOOL withCursor, UINT64 now)
     ok = TRUE;
 done:
     REL(ov); REL(tex); REL(db); REL(mb);
-    if (!ok) REL(s);
-    return s;
+    if (!ok) REL(sp);
+    return sp;
 }
 
 DWORD WINAPI video_thread_gpu(LPVOID p)
