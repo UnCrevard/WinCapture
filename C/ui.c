@@ -511,8 +511,12 @@ void update_title(void)
         swprintf_s(t, ARRAYSIZE(t), T(S_COUNTDOWN), g_shotWait);
     } else if (g_rec) {
         UINT64 s = now100() / 10000000ULL;
-        swprintf_s(t, ARRAYSIZE(t), L"%s %02u:%02u  %d × %d  @ %d, %d",
-                   rec_paused() ? L"II" : L"●", (UINT)(s / 60), (UINT)(s % 60), rec_w(), rec_h(), cx, cy);
+        if (rec_aonly())
+            swprintf_s(t, ARRAYSIZE(t), L"%s %02u:%02u",
+                       rec_paused() ? L"II" : L"\u266a", (UINT)(s / 60), (UINT)(s % 60));
+        else
+            swprintf_s(t, ARRAYSIZE(t), L"%s %02u:%02u  %d × %d  @ %d, %d",
+                       rec_paused() ? L"II" : L"●", (UINT)(s / 60), (UINT)(s % 60), rec_w(), rec_h(), cx, cy);
     } else {
         cur_size(&cw, &ch);
         swprintf_s(t, ARRAYSIZE(t), L"%d × %d  @ %d, %d", cw, ch, cx, cy);
@@ -1528,30 +1532,32 @@ LRESULT CALLBACK CfgProc(HWND h, UINT m, WPARAM w, LPARAM l)
                 SendMessageW(ud, UDM_SETBUDDY, (WPARAM)ed, 0);
             }
         }
-        mk(h, L"STATIC", T(S_QP_HINT), SS_LEFT, 18, 282, 556, 68, 0);
+        mk(h, L"STATIC", T(S_QP_HINT), SS_LEFT, 18, 316, 556, 68, 0);
         qp_enable(h);
 
         mk(h, L"BUTTON", T(S_CHK_AUDIO), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 54, 268, 22, ID_CHK_AUDIO);
         CheckDlgButton(h, ID_CHK_AUDIO, g_cfg.audio ? BST_CHECKED : BST_UNCHECKED);
         mk(h, L"BUTTON", T(S_CHK_MIC), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 78, 268, 22, ID_CHK_MIC);
         CheckDlgButton(h, ID_CHK_MIC, g_cfg.mic ? BST_CHECKED : BST_UNCHECKED);
+        mk(h, L"BUTTON", T(S_CHK_AONLY), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 102, 268, 22, ID_CHK_AONLY);
+        CheckDlgButton(h, ID_CHK_AONLY, g_cfg.aonly ? BST_CHECKED : BST_UNCHECKED);
 
-        mk(h, L"STATIC", T(S_ROW_RSOUND), SS_LEFT, 306, 110, 130, 20, 0);
+        mk(h, L"STATIC", T(S_ROW_RSOUND), SS_LEFT, 306, 138, 130, 20, 0);
         {
             static const int sid[4] = { S_SND_DEF, S_SND_SHUT, S_SND_FILE, S_SND_NONE };
-            HWND cs = mk(h, L"COMBOBOX", NULL, WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 444, 106, 130, 200, ID_CMB_RSND);
+            HWND cs = mk(h, L"COMBOBOX", NULL, WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, 444, 134, 130, 200, ID_CMB_RSND);
             for (int k = 0; k < 4; k++) SendMessageW(cs, CB_ADDSTRING, 0, (LPARAM)T(sid[k]));
             SendMessageW(cs, CB_SETCURSEL, (g_cfg.soundRec >= 0 && g_cfg.soundRec < 4) ? g_cfg.soundRec : 0, 0);
         }
-        mk(h, L"BUTTON", T(S_CHK_CURSOR), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 136, 268, 22, ID_CHK_CURSOR);
+        mk(h, L"BUTTON", T(S_CHK_CURSOR), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 164, 268, 22, ID_CHK_CURSOR);
         CheckDlgButton(h, ID_CHK_CURSOR, g_cfg.cursor ? BST_CHECKED : BST_UNCHECKED);
-        mk(h, L"BUTTON", T(S_CHK_CLICKS), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 160, 268, 22, ID_CHK_CLICKS);
+        mk(h, L"BUTTON", T(S_CHK_CLICKS), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 188, 268, 22, ID_CHK_CLICKS);
         CheckDlgButton(h, ID_CHK_CLICKS, g_cfg.clicks ? BST_CHECKED : BST_UNCHECKED);
-        mk(h, L"BUTTON", T(S_CHK_VFR), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 184, 268, 22, ID_CHK_VFR);
+        mk(h, L"BUTTON", T(S_CHK_VFR), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 212, 268, 22, ID_CHK_VFR);
         CheckDlgButton(h, ID_CHK_VFR, g_cfg.vfr ? BST_CHECKED : BST_UNCHECKED);
-        mk(h, L"BUTTON", T(S_CHK_GPU), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 208, 268, 22, ID_CHK_GPU);
+        mk(h, L"BUTTON", T(S_CHK_GPU), BS_AUTOCHECKBOX | WS_TABSTOP, 306, 236, 268, 22, ID_CHK_GPU);
         CheckDlgButton(h, ID_CHK_GPU, g_cfg.gpu ? BST_CHECKED : BST_UNCHECKED);
-        mk(h, L"STATIC", T(S_GPU_HINT), SS_LEFT, 306, 232, 268, 42, 0);
+        mk(h, L"STATIC", T(S_GPU_HINT), SS_LEFT, 306, 260, 268, 42, 0);
         mk(h, L"STATIC", T(S_ROW_DELAY), SS_LEFT, 606, 118, 130, 20, 0);
         {
             static const int dids[4] = { S_DLY_0, S_DLY_3, S_DLY_5, S_DLY_10 };
@@ -1640,7 +1646,7 @@ LRESULT CALLBACK CfgProc(HWND h, UINT m, WPARAM w, LPARAM l)
             cfg_save();
             if (r->tgt == &g_cfg.sound) play_shutter();
         } else if (id == ID_CHK_AUDIO || id == ID_CHK_CURSOR || id == ID_CHK_VFR || id == ID_CHK_GPU ||
-                   id == ID_CHK_MIC || id == ID_CHK_CLIP || id == ID_CHK_CLICKS) {
+                   id == ID_CHK_MIC || id == ID_CHK_CLIP || id == ID_CHK_CLICKS || id == ID_CHK_AONLY) {
             int on = IsDlgButtonChecked(h, id) == BST_CHECKED;
             if (id == ID_CHK_AUDIO)       g_cfg.audio = on;
             else if (id == ID_CHK_CURSOR) g_cfg.cursor = on;
@@ -1649,6 +1655,7 @@ LRESULT CALLBACK CfgProc(HWND h, UINT m, WPARAM w, LPARAM l)
             else if (id == ID_CHK_MIC)    g_cfg.mic = on;
             else if (id == ID_CHK_CLIP)   g_cfg.clip = on;
             else if (id == ID_CHK_CLICKS) g_cfg.clicks = on;
+            else if (id == ID_CHK_AONLY)  g_cfg.aonly = on;
             cfg_save();
         } else if (id == ID_BTN_DIR && code == BN_CLICKED) {
             WCHAR cur[MAX_PATH];
