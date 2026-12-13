@@ -143,7 +143,7 @@ typedef struct {
     ID3D11VideoProcessorInputView *vDesk, *vComp;
     RECT mon; int monW, monH;
     int w, h, rx, ry;
-    BOOL haveImage, ptrVisible; POINT ptrPos;
+    BOOL haveImage, ptrVisible, ptrDirty; POINT ptrPos;
     BYTE *meta; UINT metaCap;
     BYTE *shape; UINT shapeCap;
     int cw, ch; BYTE *cbgra, *cmode;

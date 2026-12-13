@@ -546,13 +546,11 @@ static void gpu_update_region(GPUCAP *g)
     g->rx = x; g->ry = y;
 }
 
-static BOOL gpu_region_dirty(GPUCAP *g, const DXGI_OUTDUPL_FRAME_INFO *fi, DWORD *area)
+static BOOL gpu_region_dirty(GPUCAP *g, const DXGI_OUTDUPL_FRAME_INFO *fi)
 {
     UINT n1 = 0, n2 = 0, k;
     RECT reg, t;
     DXGI_OUTDUPL_MOVE_RECT *mr; RECT *dr;
-    BOOL found = FALSE;
-    *area = 0;
     reg.left = g->rx; reg.top = g->ry; reg.right = g->rx + g->w; reg.bottom = g->ry + g->h;
     if (fi->TotalMetadataBufferSize == 0) return TRUE;
     if (fi->TotalMetadataBufferSize > g->metaCap) {
@@ -564,18 +562,12 @@ static BOOL gpu_region_dirty(GPUCAP *g, const DXGI_OUTDUPL_FRAME_INFO *fi, DWORD
     mr = (DXGI_OUTDUPL_MOVE_RECT *)g->meta;
     if (FAILED(IDXGIOutputDuplication_GetFrameMoveRects(g->dupl, g->metaCap, mr, &n1))) return TRUE;
     for (k = 0; k < n1 / sizeof(DXGI_OUTDUPL_MOVE_RECT); k++)
-        if (IntersectRect(&t, &reg, &mr[k].DestinationRect)) {
-            found = TRUE;
-            *area += (DWORD)(t.right - t.left) * (DWORD)(t.bottom - t.top);
-        }
+        if (IntersectRect(&t, &reg, &mr[k].DestinationRect)) return TRUE;
     dr = (RECT *)(g->meta + n1);
     if (FAILED(IDXGIOutputDuplication_GetFrameDirtyRects(g->dupl, g->metaCap - n1, dr, &n2))) return TRUE;
     for (k = 0; k < n2 / sizeof(RECT); k++)
-        if (IntersectRect(&t, &reg, &dr[k])) {
-            found = TRUE;
-            *area += (DWORD)(t.right - t.left) * (DWORD)(t.bottom - t.top);
-        }
-    return found;
+        if (IntersectRect(&t, &reg, &dr[k])) return TRUE;
+    return FALSE;
 }
 
 static BOOL gpu_content_diff(GPUCAP *g)
@@ -647,13 +639,7 @@ static void gpu_on_frame(GPUCAP *g, const DXGI_OUTDUPL_FRAME_INFO *fi, IDXGIReso
         if (SUCCEEDED(IDXGIResource_QueryInterface(res, &MY_IID_ID3D11Texture2D, (void **)&tex))) {
             ID3D11DeviceContext_CopyResource(g->ctx, (ID3D11Resource *)g->full, (ID3D11Resource *)tex);
             REL(tex);
-            if (!g->haveImage) *dirty = TRUE;
-            else {
-                DWORD area = 0;
-                if (gpu_region_dirty(g, fi, &area) &&
-                    (area >= (DWORD)g->w * (DWORD)g->h / 8 || gpu_content_diff(g)))
-                    *dirty = TRUE;
-            }
+            if (!g->haveImage || gpu_region_dirty(g, fi)) *dirty = TRUE;
             g->haveImage = TRUE;
         }
     }
@@ -675,7 +661,7 @@ static void gpu_on_frame(GPUCAP *g, const DXGI_OUTDUPL_FRAME_INFO *fi, IDXGIReso
             if (g->shape && SUCCEEDED(IDXGIOutputDuplication_GetFramePointerShape(g->dupl, g->shapeCap, g->shape, &need, &si)))
                 gpu_build_cursor(g, &si, g->shape);
         }
-        if (changed && (was || gpu_cursor_in_region(g))) *dirty = TRUE;
+        if (changed && (was || gpu_cursor_in_region(g))) { *dirty = TRUE; g->ptrDirty = TRUE; }
     }
 }
 
@@ -815,7 +801,7 @@ DWORD WINAPI video_thread_gpu(LPVOID p)
     REC *ss = (REC *)p;
     GPUCAP *g = &ss->gc;
     UINT64 dur = 10000000ULL / ss->fps, next = 0, pendTs = 0;
-    BOOL dirty = TRUE, vfr = ss->vfr, wasPaused = FALSE;
+    BOOL dirty = TRUE, vfr = ss->vfr, wasPaused = FALSE, force;
     IMFSample *pend = NULL;
     int lrx = -1, lry = -1;
 
@@ -853,10 +839,16 @@ DWORD WINAPI video_thread_gpu(LPVOID p)
 
         gpu_update_region(g);
         if (g->rx != lrx || g->ry != lry) { lrx = g->rx; lry = g->ry; dirty = TRUE; }
-        if (click_any_active(ss, now)) dirty = TRUE;
+        force = click_any_active(ss, now) || g->ptrDirty;
+        g->ptrDirty = FALSE;
+        if (force) dirty = TRUE;
         if (!g->haveImage) continue;
 
-        if (!vfr || !pend || dirty || now - pendTs >= 10000000ULL) {
+        if (vfr && pend && now - pendTs < 10000000ULL && !force) {
+            if (!dirty) continue;
+            if (!gpu_content_diff(g)) { dirty = FALSE; continue; }
+        }
+        {
             IMFSample *sp = gpu_frame(ss, g, ss->cursor, now);
             if (sp) {
                 IMFSample_SetSampleTime(sp, (LONGLONG)now);
