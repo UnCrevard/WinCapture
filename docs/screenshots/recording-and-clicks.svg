@@ -49,38 +49,34 @@
 
   <!-- WinCapture Floating Toolbar in Recording State (#C81E1E) -->
   <g filter="url(#sh3)" transform="translate(380, 60)">
-    <rect width="520" height="30" rx="3" fill="#c81e1e" stroke="#e53e3e" stroke-width="1"/>
+    <rect width="486" height="30" rx="3" fill="#c81e1e" stroke="#e53e3e" stroke-width="1"/>
 
     <!-- Button 1: Shutter -->
     <rect x="10" y="4" width="30" height="22" rx="2" fill="#dc3535"/>
     <circle cx="25" cy="15" r="5.5" fill="none" stroke="#fff" stroke-width="1.5"/>
 
-    <!-- Button 2: Stop (white background, red square) -->
+    <!-- Button 2: Recording (white background, red camera icon) -->
     <rect x="44" y="4" width="30" height="22" rx="2" fill="#ffffff"/>
-    <rect x="53" y="9" width="12" height="12" fill="#e12828"/>
+    <rect x="52" y="10.5" width="11" height="9" rx="1" fill="#e12828"/>
+    <path d="M63,13.5 L68.5,10.5 V19.5 L63,16.5 Z" fill="#e12828"/>
 
-    <!-- Button 3: Pause (||) -->
+    <!-- Remaining buttons (no Pause button; pause lives on hotkey & tray menu) -->
     <rect x="78" y="4" width="30" height="22" rx="2" fill="#dc3535"/>
-    <rect x="88" y="9" width="3.5" height="12" fill="#ffffff"/>
-    <rect x="94.5" y="9" width="3.5" height="12" fill="#ffffff"/>
+    <path d="M87,12 V9 H90 M96,9 H99 V12 M99,18 V21 H96 M90,21 H87 V18" fill="none" stroke="#fff" stroke-width="1.5"/>
 
-    <!-- Remaining buttons -->
     <rect x="112" y="4" width="30" height="22" rx="2" fill="#dc3535"/>
-    <path d="M121,12 V9 H124 M130,9 H133 V12 M133,18 V21 H130 M124,21 H121 V18" fill="none" stroke="#fff" stroke-width="1.5"/>
+    <circle cx="127" cy="15" r="5.5" fill="none" stroke="#fff" stroke-width="1.5"/>
 
     <rect x="146" y="4" width="30" height="22" rx="2" fill="#dc3535"/>
-    <circle cx="161" cy="15" r="5.5" fill="none" stroke="#fff" stroke-width="1.5"/>
+    <circle cx="161" cy="15" r="4.5" fill="none" stroke="#fff" stroke-width="1.6" stroke-dasharray="2.5 1.8"/>
 
     <rect x="180" y="4" width="30" height="22" rx="2" fill="#dc3535"/>
-    <circle cx="195" cy="15" r="4.5" fill="none" stroke="#fff" stroke-width="1.6" stroke-dasharray="2.5 1.8"/>
+    <rect x="188" y="10" width="14" height="10" fill="none" stroke="#fff" stroke-width="1.5"/>
 
-    <rect x="218" y="4" width="30" height="22" rx="2" fill="#dc3535"/>
-    <rect x="226" y="10" width="14" height="10" fill="none" stroke="#fff" stroke-width="1.5"/>
+    <rect x="214" y="4" width="30" height="22" rx="2" fill="#dc3535"/>
+    <path d="M223,16 V19 H235 V16 M229,10 V16" fill="none" stroke="#fff" stroke-width="1.5"/>
 
-    <rect x="252" y="4" width="30" height="22" rx="2" fill="#dc3535"/>
-    <path d="M261,16 V19 H273 V16 M267,10 V16" fill="none" stroke="#fff" stroke-width="1.5"/>
-
-    <text x="294" y="19.5" fill="#ffffff" font-size="12.5" font-weight="600">● 00:42  960 × 540  @ 160, 106</text>
+    <text x="256" y="19.5" fill="#ffffff" font-size="12.5" font-weight="600">● 00:42  960 × 540  @ 160, 106</text>
   </g>
 
   <!-- Taskbar with red WinCapture tray icon -->
