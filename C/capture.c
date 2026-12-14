@@ -783,6 +783,9 @@ DWORD WINAPI video_thread_gpu(LPVOID p)
         click_poll(ss, now);
         tmo = now < next ? (DWORD)((next - now) / 10000) : 0;
 
+        if (!g->dupl) {
+            if (!gpu_open_dup(g)) { Sleep(200); continue; }
+        }
         hr = IDXGIOutputDuplication_AcquireNextFrame(g->dupl, tmo, &fi, &res);
         if (SUCCEEDED(hr)) {
             gpu_on_frame(g, &fi, res, ss->cursor, &dirty);
