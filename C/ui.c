@@ -584,18 +584,16 @@ static BOOL bar_shows(int id)
 {
     switch (id) {
     case ID_PAUSE: return FALSE;
-    case ID_SIZE: return g_barExpanded;   /* préréglages de taille : étendu uniquement */
-    default: return TRUE;                 /* tous les autres icônes restent visibles en réduit */
+    default: return TRUE;                 /* tous les icônes restent visibles, même en réduit */
     }
 }
 
 static int bar_w(BOOL expanded)
 {
-    /* réduit : 6 boutons (tout sauf taille) ; étendu : 7 boutons + texte */
-    int n = expanded ? 7 : 6;
-    int w = S(10) + n * S(28) + (n - 1) * S(3) + S(6);
-    if (expanded) w += S(3) + S(8) + S(6) + S(200);
-    else          w += S(8); /* espacement après CFG, désormais visible en réduit */
+    /* les 7 boutons sont toujours visibles ; l'étendu ajoute le texte taille/position */
+    int n = 7;
+    int w = S(10) + n * S(28) + (n - 1) * S(3) + S(6) + S(8);
+    if (expanded) w += S(3) + S(6) + S(200);
     return w;
 }
 
