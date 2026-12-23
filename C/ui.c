@@ -633,13 +633,17 @@ void bar_apply(void)
     RedrawWindow(g_main, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
+static BOOL g_barTracked; /* suivi TrackMouseEvent de la barre (réduction immédiate) */
+
 static void hover_check(void)
 {
     RECT r; POINT p; BOOL want;
     if (!g_main || !IsWindowVisible(g_main)) return;
     GetCursorPos(&p);
     GetWindowRect(g_main, &r);
-    want = PtInRect(&r, p) || g_menuOpen || g_picking;
+    /* pick_active() au lieu de g_picking brut : si Windows a retiré le hook
+       souris en silence, l'état de ciblage ne doit plus forcer l'expansion. */
+    want = PtInRect(&r, p) || g_menuOpen || pick_active();
     if (want != g_barExpanded) { g_barExpanded = want; bar_apply(); }
 }
 
@@ -1125,6 +1129,22 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     }
     switch (m) {
+    case WM_MOUSEMOVE:
+        /* arme le suivi de sortie : la réduction se fait alors à l'instant où
+           le curseur quitte la barre (WM_MOUSELEAVE), sans attendre le timer */
+        if (!g_barTracked) {
+            TRACKMOUSEEVENT tme;
+            tme.cbSize = sizeof tme;
+            tme.dwFlags = TME_LEAVE;
+            tme.hwndTrack = h;
+            tme.dwHoverTime = 0;
+            if (TrackMouseEvent(&tme)) g_barTracked = TRUE;
+        }
+        break;
+    case WM_MOUSELEAVE:
+        g_barTracked = FALSE;
+        hover_check(); /* le curseur a quitté la fenêtre : réévalue tout de suite */
+        return 0;
     case WM_CREATE:
         g_main = h;
         mk(h, L"BUTTON", L"Image",   BS_OWNERDRAW, 0, 0, 10, 10, ID_SHOT);
