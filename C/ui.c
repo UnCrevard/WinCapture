@@ -633,6 +633,19 @@ void bar_apply(void)
     RedrawWindow(g_main, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
+/* Garde anti-déclassement : WM_WINDOWPOSCHANGING est envoyé à la fenêtre avant
+   toute opération de positionnement, y compris initiée par un autre processus.
+   Si Windows (veille/réveil, verrouillage de session, changement d'écrans,
+   sortie d'un plein écran, redémarrage de l'explorateur…) ou une application
+   tierce tente de sortir la fenêtre du bandeau topmost, on réécrit simplement
+   la cible z-order en HWND_TOPMOST. Aucun polling, aucune latence. */
+static void topmost_guard(LPARAM l)
+{
+    WINDOWPOS *wp = (WINDOWPOS *)l;
+    if (!(wp->flags & SWP_NOZORDER) && wp->hwndInsertAfter != HWND_TOPMOST)
+        wp->hwndInsertAfter = HWND_TOPMOST;
+}
+
 static BOOL g_barTracked; /* suivi TrackMouseEvent de la barre (réduction immédiate) */
 
 static void hover_check(void)
@@ -1062,6 +1075,9 @@ LRESULT CALLBACK FrameProc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_CREATE:
         g_frame = h;
         return 0;
+    case WM_WINDOWPOSCHANGING:
+        topmost_guard(l);
+        return 0;
     case WM_NCCALCSIZE:
         return 0;
     case WM_NCPAINT:
@@ -1129,6 +1145,9 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     }
     switch (m) {
+    case WM_WINDOWPOSCHANGING:
+        topmost_guard(l);
+        return 0;
     case WM_MOUSEMOVE:
         /* arme le suivi de sortie : la réduction se fait alors à l'instant où
            le curseur quitte la barre (WM_MOUSELEAVE), sans attendre le timer */
