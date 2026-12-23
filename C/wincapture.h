@@ -427,6 +427,7 @@ DWORD WINAPI video_thread(LPVOID p);
 DWORD WINAPI video_thread_gpu(LPVOID p);
 void pick_start(void);
 void pick_end(void);
+BOOL pick_active(void);
 void pick_poll(void);
 void pick_commit(const RECT *b);
 void pick_mouse_down(void);

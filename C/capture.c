@@ -1096,6 +1096,16 @@ void pick_end(void)
     update_title();
 }
 
+/* Ciblage réellement actif : g_picking ET hook souris encore installé.
+   Windows peut retirer silencieusement un hook bas niveau (dépassement de
+délai
+   du callback) sans prévenir : sans ce test, l'état de ciblage deviendrait
+   collant et la barre resterait étendue. */
+BOOL pick_active(void)
+{
+    return g_picking && g_mhook != NULL;
+}
+
 void pick_start(void)
 {
     if (g_rec || g_picking) return;
