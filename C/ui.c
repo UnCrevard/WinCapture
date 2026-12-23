@@ -633,9 +633,31 @@ void bar_apply(void)
     RedrawWindow(g_main, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
+/* Windows peut retirer une fenêtre du bandeau topmost sans raison apparente
+   (veille/réveil, verrouillage de session, changement d'écrans, sortie d'une
+   application plein écran, redémarrage de l'explorateur…). On ré-affirme
+   donc périodiquement le statut topmost de la barre et du cadre. */
+static void topmost_check(void)
+{
+    static int force = 0;
+    BOOL assert = (++force >= 15); /* ré-affirmation inconditionnelle toutes les ~2 s */
+    if (force >= 15) force = 0;
+    if (g_main && IsWindowVisible(g_main)) {
+        if (assert || !(((DWORD)GetWindowLongPtrW(g_main, GWL_EXSTYLE)) & WS_EX_TOPMOST))
+            SetWindowPos(g_main, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
+    }
+    if (g_frame && IsWindowVisible(g_frame)) {
+        if (assert || !(((DWORD)GetWindowLongPtrW(g_frame, GWL_EXSTYLE)) & WS_EX_TOPMOST))
+            SetWindowPos(g_frame, HWND_TOPMOST, 0, 0, 0, 0,
+                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
+    }
+}
+
 static void hover_check(void)
 {
     RECT r; POINT p; BOOL want;
+    topmost_check();
     if (!g_main || !IsWindowVisible(g_main)) return;
     GetCursorPos(&p);
     GetWindowRect(g_main, &r);
