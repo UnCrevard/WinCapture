@@ -633,31 +633,22 @@ void bar_apply(void)
     RedrawWindow(g_main, NULL, NULL, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
-/* Windows peut retirer une fenêtre du bandeau topmost sans raison apparente
-   (veille/réveil, verrouillage de session, changement d'écrans, sortie d'une
-   application plein écran, redémarrage de l'explorateur…). On ré-affirme
-   donc périodiquement le statut topmost de la barre et du cadre. */
-static void topmost_check(void)
+/* Garde anti-déclassement : WM_WINDOWPOSCHANGING est envoyé à la fenêtre avant
+   toute opération de positionnement, y compris initiée par un autre processus.
+   Si Windows (veille/réveil, verrouillage de session, changement d'écrans,
+   sortie d'un plein écran, redémarrage de l'explorateur…) ou une application
+   tierce tente de sortir la fenêtre du bandeau topmost, on réécrit simplement
+   la cible z-order en HWND_TOPMOST. Aucun polling, aucune latence. */
+static void topmost_guard(LPARAM l)
 {
-    static int force = 0;
-    BOOL assert = (++force >= 15); /* ré-affirmation inconditionnelle toutes les ~2 s */
-    if (force >= 15) force = 0;
-    if (g_main && IsWindowVisible(g_main)) {
-        if (assert || !(((DWORD)GetWindowLongPtrW(g_main, GWL_EXSTYLE)) & WS_EX_TOPMOST))
-            SetWindowPos(g_main, HWND_TOPMOST, 0, 0, 0, 0,
-                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
-    }
-    if (g_frame && IsWindowVisible(g_frame)) {
-        if (assert || !(((DWORD)GetWindowLongPtrW(g_frame, GWL_EXSTYLE)) & WS_EX_TOPMOST))
-            SetWindowPos(g_frame, HWND_TOPMOST, 0, 0, 0, 0,
-                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOREDRAW);
-    }
+    WINDOWPOS *wp = (WINDOWPOS *)l;
+    if (!(wp->flags & SWP_NOZORDER) && wp->hwndInsertAfter != HWND_TOPMOST)
+        wp->hwndInsertAfter = HWND_TOPMOST;
 }
 
 static void hover_check(void)
 {
     RECT r; POINT p; BOOL want;
-    topmost_check();
     if (!g_main || !IsWindowVisible(g_main)) return;
     GetCursorPos(&p);
     GetWindowRect(g_main, &r);
@@ -1080,6 +1071,9 @@ LRESULT CALLBACK FrameProc(HWND h, UINT m, WPARAM w, LPARAM l)
     case WM_CREATE:
         g_frame = h;
         return 0;
+    case WM_WINDOWPOSCHANGING:
+        topmost_guard(l);
+        return 0;
     case WM_NCCALCSIZE:
         return 0;
     case WM_NCPAINT:
@@ -1147,6 +1141,9 @@ LRESULT CALLBACK MainProc(HWND h, UINT m, WPARAM w, LPARAM l)
         return 0;
     }
     switch (m) {
+    case WM_WINDOWPOSCHANGING:
+        topmost_guard(l);
+        return 0;
     case WM_CREATE:
         g_main = h;
         mk(h, L"BUTTON", L"Image",   BS_OWNERDRAW, 0, 0, 10, 10, ID_SHOT);
